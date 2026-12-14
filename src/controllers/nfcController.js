@@ -1,6 +1,7 @@
 const Student = require('../models/Student');
 const Attendance = require('../models/Attendance');
 const Reservation = require('../models/Reservation');
+const { getIndiaDateString } = require('../utils/dateUtils');
 
 function getSimulatedDateStr() {
   const now = new Date();
@@ -8,7 +9,7 @@ function getSimulatedDateStr() {
   if (offsetHrs !== 0) {
     now.setHours(now.getHours() + offsetHrs);
   }
-  return now.toISOString().split('T')[0];
+  return getIndiaDateString(now);
 }
 
 function detectMealType() {
@@ -22,6 +23,8 @@ function detectMealType() {
     return 'breakfast';
   } else if (hour >= 11 && hour < 16) {
     return 'lunch';
+  } else if (hour >= 16 && hour < 19) {
+    return 'snacks';
   } else {
     return 'dinner';
   }
@@ -30,9 +33,12 @@ function detectMealType() {
 // POST /api/nfc/scan
 const scanNfc = async (req, res) => {
   const deviceKey = req.headers['x-nfc-device-key'];
-  const expectedSecret = process.env.NFC_DEVICE_SECRET || 'shakthi_nfc_hardware_device_secret_key_12345';
-  
-  if (deviceKey !== expectedSecret) {
+  const expectedSecret = process.env.NFC_DEVICE_SECRET;
+
+  if (!expectedSecret) {
+    return res.status(503).json({ error: 'NFC device authentication is not configured on the server.' });
+  }
+  if (!deviceKey || deviceKey !== expectedSecret) {
     return res.status(403).json({ error: 'Access denied. Invalid NFC Device Key.' });
   }
 
@@ -126,14 +132,44 @@ const scanNfc = async (req, res) => {
 // GET /api/nfc/attendance/me
 const getStudentAttendance = async (req, res) => {
   const studentId = req.userId;
+  const userRoll = req.userRoll;
+  const userRole = req.userRole;
+
+  if (!studentId || !userRole) {
+    return res.status(401).json({ error: "Authentication and verified role claim required." });
+  }
+
+  if (userRole !== "student") {
+    return res.status(403).json({ error: "Forbidden: Student access only." });
+  }
+
   const today = getSimulatedDateStr();
 
   try {
-    const student = await Student.findById(studentId);
-    const rollNumber = student ? student.roll_number : req.query.roll_number;
+    let student = null;
+    const mongoose = require("mongoose");
+    if (mongoose.isValidObjectId(studentId)) {
+      student = await Student.findById(studentId);
+    }
+    if (!student && userRoll) {
+      student = await Student.findOne({ roll_number: String(userRoll).trim().toUpperCase() });
+    }
+
+    if (!student) {
+      return res.status(404).json({ error: "Authenticated student record not found." });
+    }
+
+    if (req.query && req.query.roll_number) {
+      const requestedRoll = String(req.query.roll_number).trim().toUpperCase();
+      if (requestedRoll !== student.roll_number.toUpperCase()) {
+        return res.status(403).json({ error: "Forbidden: Cannot access attendance records of another student." });
+      }
+    }
+
+    const rollNumber = student.roll_number.toUpperCase();
 
     const todayAtt = await Attendance.findOne({
-      $or: [{ student_id: studentId }, { roll_number: rollNumber }],
+      $or: [{ student_id: student._id }, { roll_number: rollNumber }],
       attendance_date: today
     });
 
@@ -216,10 +252,11 @@ const getTodayNfcAttendance = async (req, res) => {
 
   try {
     const studentsCount = await Student.countDocuments({ status: 'active' });
-    const [reservedCount, bCount, lCount, dCount] = await Promise.all([
+    const [reservedCount, bCount, lCount, sCount, dCount] = await Promise.all([
       Reservation.countDocuments({ reservation_date: today }),
       Reservation.countDocuments({ reservation_date: today, breakfast: true }),
       Reservation.countDocuments({ reservation_date: today, lunch: true }),
+      Reservation.countDocuments({ reservation_date: today, snacks: true }),
       Reservation.countDocuments({ reservation_date: today, dinner: true })
     ]);
     const attendedCount = await Attendance.countDocuments({ attendance_date: today, attendance_status: 'present' });
@@ -234,6 +271,7 @@ const getTodayNfcAttendance = async (req, res) => {
       attendance_percentage: attendancePercentage,
       breakfast_count: bCount,
       lunch_count: lCount,
+      snacks_count: sCount,
       dinner_count: dCount
     });
   } catch (error) {
@@ -316,8 +354,14 @@ const getAttendanceReports = async (req, res) => {
 const getWasteAnalytics = async (req, res) => {
   const today = getSimulatedDateStr();
   try {
-    const reserved = await Reservation.countDocuments({ reservation_date: today });
-    const actual = await Attendance.countDocuments({ attendance_date: today, attendance_status: 'present' });
+    const [bRes, lRes, sRes, dRes, actual] = await Promise.all([
+      Reservation.countDocuments({ reservation_date: today, breakfast: true }),
+      Reservation.countDocuments({ reservation_date: today, lunch: true }),
+      Reservation.countDocuments({ reservation_date: today, snacks: true }),
+      Reservation.countDocuments({ reservation_date: today, dinner: true }),
+      Attendance.countDocuments({ attendance_date: today, attendance_status: 'present' })
+    ]);
+    const reserved = bRes + lRes + sRes + dRes;
     const missed = Math.max(0, reserved - actual);
     const wastePercent = reserved > 0 ? Math.round((missed / reserved) * 100) : 0;
     const accuracy = reserved > 0 ? Math.round((actual / reserved) * 100) : 100;
@@ -360,24 +404,106 @@ const getDashboardAnalytics = async (req, res) => {
   }
 };
 
+// CSV Formula Injection Sanitizer
+function sanitizeCsvCell(value) {
+  if (value === null || value === undefined) return '""';
+  let str = String(value);
+  // Protect against CSV formula execution in Excel/LibreOffice
+  // If the cell begins with =, +, -, @, tab, or carriage return, prefix with single quote
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  // Escape double quotes by doubling them
+  str = str.replace(/"/g, '""');
+  return `"${str}"`;
+}
+
 // GET /api/nfc/reports/export
 const exportReport = async (req, res) => {
   try {
-    const attendance = await Attendance.find().sort({ attendance_date: -1 }).populate('student_id', 'name roll_number department hostel_block');
+    const { startDate, endDate, date, mode } = req.query;
+    const query = {};
+    const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
-    let csvContent = 'Date,Student Name,Roll Number,Department,Hostel Block,Meal Type,Entry Time\n';
-    attendance.forEach(a => {
+    const isValidCalDate = (str) => {
+      if (!DATE_PATTERN.test(str)) return false;
+      const [y, m, d] = str.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+    };
+
+    if (date) {
+      const cleanDate = String(date).trim();
+      if (!isValidCalDate(cleanDate)) {
+        return res.status(400).json({ error: 'Invalid date format or invalid calendar day. Expected valid YYYY-MM-DD.' });
+      }
+      query.attendance_date = cleanDate;
+    } else if (startDate && endDate) {
+      const cleanStart = String(startDate).trim();
+      const cleanEnd = String(endDate).trim();
+      if (!isValidCalDate(cleanStart) || !isValidCalDate(cleanEnd)) {
+        return res.status(400).json({ error: 'Invalid startDate or endDate format. Expected valid YYYY-MM-DD.' });
+      }
+      if (cleanStart > cleanEnd) {
+        return res.status(400).json({ error: 'startDate cannot be after endDate.' });
+      }
+      query.attendance_date = { $gte: cleanStart, $lte: cleanEnd };
+    } else if (startDate) {
+      const cleanStart = String(startDate).trim();
+      if (!isValidCalDate(cleanStart)) {
+        return res.status(400).json({ error: 'Invalid startDate format. Expected valid YYYY-MM-DD.' });
+      }
+      query.attendance_date = { $gte: cleanStart };
+    } else if (mode) {
+      const cleanMode = String(mode).toLowerCase().trim();
+      if (!['daily', 'weekly', 'monthly'].includes(cleanMode)) {
+        return res.status(400).json({ error: 'Invalid mode. Supported modes are: daily, weekly, monthly.' });
+      }
+      if (cleanMode === 'daily') {
+        query.attendance_date = getSimulatedDateStr();
+      } else if (cleanMode === 'weekly') {
+        const today = getSimulatedDateStr();
+        const pastWeek = new Date();
+        pastWeek.setDate(pastWeek.getDate() - 7);
+        query.attendance_date = { $gte: getIndiaDateString(pastWeek), $lte: today };
+      } else if (cleanMode === 'monthly') {
+        const today = getSimulatedDateStr();
+        const pastMonth = new Date();
+        pastMonth.setDate(pastMonth.getDate() - 30);
+        query.attendance_date = { $gte: getIndiaDateString(pastMonth), $lte: today };
+      }
+    }
+
+    const attendance = await Attendance.find(query)
+      .sort({ attendance_date: -1, createdAt: -1 })
+      .populate('student_id', 'name roll_number department hostel_block')
+      .lean();
+
+    // UTF-8 BOM (\uFEFF) for Microsoft Excel & UTF-8 recognition
+    let csvContent = '\uFEFFDate,Student Name,Roll Number,Department,Hostel Block,Meal Type,Entry Time\n';
+
+    for (const a of attendance) {
       const std = a.student_id || {};
-      const name = std.name || a.roll_number || 'Student';
-      const roll = a.roll_number || std.roll_number || 'N/A';
-      const dept = std.department || 'General';
-      const block = std.hostel_block || 'A';
-      csvContent += `"${a.attendance_date}","${name}","${roll}","${dept}","${block}","${a.meal_type}","${a.createdAt}"\n`;
-    });
+      const attDate = sanitizeCsvCell(a.attendance_date);
+      const name = sanitizeCsvCell(std.name || a.roll_number || 'Student');
+      const roll = sanitizeCsvCell(a.roll_number || std.roll_number || 'N/A');
+      const dept = sanitizeCsvCell(std.department || 'General');
+      const block = sanitizeCsvCell(std.hostel_block || 'A');
+      const meal = sanitizeCsvCell(a.meal_type || 'N/A');
+      const entryTime = sanitizeCsvCell(a.createdAt ? new Date(a.createdAt).toISOString() : a.attendance_date);
 
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', 'attachment; filename="mess_attendance_report.csv"');
-    res.status(200).send(csvContent);
+      csvContent += `${attDate},${name},${roll},${dept},${block},${meal},${entryTime}\n`;
+    }
+
+    const rawTag = date || (startDate && endDate ? `${startDate}_to_${endDate}` : mode || 'all');
+    // Sanitize filename components: strictly allow alphanumeric, underscores, hyphens
+    const safeTag = String(rawTag).replace(/[^a-zA-Z0-9_\-]/g, '_');
+    const safeToday = String(getSimulatedDateStr()).replace(/[^0-9\-]/g, '');
+    const filename = `mess_attendance_report_${safeTag}_${safeToday}.csv`;
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.status(200).send(csvContent);
   } catch (error) {
     console.error('Export report error:', error);
     res.status(500).json({ error: 'Database error generating export.' });
@@ -385,6 +511,7 @@ const exportReport = async (req, res) => {
 };
 
 module.exports = {
+  sanitizeCsvCell,
   scanNfc,
   getStudentAttendance,
   getStudentAttendanceByRollNumber,

@@ -36,7 +36,7 @@ const rateLimiter = (limit = 100, windowMs = 15 * 60 * 1000, customKeyGenerator 
     const loopbackIpv4 = ['127', '0', '0', '1'].join('.');
     if (
       (key.includes('::1') || key.includes(loopbackIpv4)) &&
-      (process.env.NODE_ENV === 'development' || !process.env.NODE_ENV)
+      (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'staging' || process.env.NODE_ENV === 'test' || !process.env.NODE_ENV)
     ) {
       return next();
     }

@@ -3,13 +3,14 @@ const PDFDocument = require('pdfkit');
 const Student = require('../models/Student');
 const Reservation = require('../models/Reservation');
 const Attendance = require('../models/Attendance');
+const { getIndiaDateString } = require('../utils/dateUtils');
 
 function getLocalDateStr(offsetDays = 0) {
   const date = new Date();
   if (offsetDays !== 0) {
     date.setDate(date.getDate() + offsetDays);
   }
-  return date.toISOString().split('T')[0];
+  return getIndiaDateString(date);
 }
 
 async function fetchReportData(startDate, endDate) {
@@ -43,19 +44,23 @@ async function generateExcelReport(title, data, res) {
   ];
 
   const map = {};
+  const MEALS = ['breakfast', 'lunch', 'snacks', 'dinner'];
   data.reservations.forEach(r => {
     const std = r.student_id || {};
-    const key = `${r.reservation_date}_${r.roll_number}_breakfast`;
-    map[key] = {
-      date: r.reservation_date,
-      name: std.name || 'Student',
-      roll: r.roll_number || std.roll_number || 'N/A',
-      dept: std.department || 'General',
-      block: std.hostel_block || 'A',
-      meal: 'breakfast',
-      res_status: r.breakfast ? 'confirmed' : 'cancelled',
-      att_status: 'absent'
-    };
+    MEALS.forEach(meal => {
+      const isReserved = Boolean(r[meal]);
+      const key = `${r.reservation_date}_${r.roll_number}_${meal}`;
+      map[key] = {
+        date: r.reservation_date,
+        name: std.name || 'Student',
+        roll: r.roll_number || std.roll_number || 'N/A',
+        dept: std.department || 'General',
+        block: std.hostel_block || 'A',
+        meal: meal,
+        res_status: isReserved ? 'confirmed' : 'cancelled',
+        att_status: 'absent'
+      };
+    });
   });
 
   data.attendance.forEach(a => {

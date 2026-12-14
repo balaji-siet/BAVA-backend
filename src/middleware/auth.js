@@ -1,8 +1,29 @@
 const jwt = require('jsonwebtoken');
 require('dotenv').config();
 
-const JWT_SECRET = process.env.JWT_SECRET || 'super_secret_jwt_mess_token_123!';
-const ADMIN_SECRET = process.env.ADMIN_SECRET || 'shakthi_mess_supervisor_token_xyz';
+const isProd = process.env.NODE_ENV === 'production';
+
+function getJwtSecret() {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('FATAL: JWT_SECRET environment variable is missing in production mode.');
+    }
+    return 'test_isolated_jwt_secret_98765';
+  }
+  return secret;
+}
+
+function getAdminSecret() {
+  const secret = process.env.ADMIN_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      return null;
+    }
+    return 'test_isolated_admin_secret_43210';
+  }
+  return secret;
+}
 
 const normalizeTokenRole = (role) => {
   if (typeof role !== 'string') return null;
@@ -15,14 +36,17 @@ const normalizeTokenRole = (role) => {
 // Middleware to verify student JWT token
 const verifyToken = (req, res, next) => {
   const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
+  // Support ONLY Authorization: Bearer <token>. Query-string tokens strictly rejected.
+  const token = (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer '))
+    ? authHeader.slice(7).trim()
+    : null;
 
   if (!token) {
     return res.status(401).json({ error: 'Access denied. No token provided.' });
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+    const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
     const role = normalizeTokenRole(decoded.role);
     if (!role) {
       return res.status(401).json({ error: 'Invalid token role. Please login again.' });
@@ -41,25 +65,35 @@ const verifyToken = (req, res, next) => {
 
 // Middleware to verify admin/supervisor access
 const verifyAdmin = (req, res, next) => {
+  // Option 1: Admin API Key verification for system / authorized server workflows
+  const adminKey = req.headers['x-admin-key'] || req.headers['x-admin-secret'];
+  const expectedSecret = getAdminSecret();
+  if (adminKey && expectedSecret && adminKey === expectedSecret) {
+    req.userId = 'admin_system';
+    req.userRoll = 'ADMIN_SYSTEM';
+    req.userName = 'System Administrator';
+    req.userRole = 'admin';
+    return next();
+  }
+
+  // Option 2: Bearer JWT verification
   const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
+  // Support ONLY Authorization: Bearer <token>. Query-string tokens strictly rejected.
+  const token = (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer '))
+    ? authHeader.slice(7).trim()
+    : null;
 
   if (!token) {
     return res.status(401).json({ error: 'Access denied. No token provided.' });
   }
 
-  // Option 1: Direct comparison with pre-shared ADMIN_SECRET (non-production debug override)
-  if (process.env.NODE_ENV !== 'production' && token === ADMIN_SECRET) {
-    req.userRole = 'admin';
-    return next();
-  }
-
-  // Option 2: Verify signed JWT for an admin/supervisor user
   try {
-    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+    const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
     const normRole = normalizeTokenRole(decoded.role);
     if (normRole === 'admin' || normRole === 'supervisor' || normRole === 'manager') {
       req.userId = decoded.studentId || 0;
+      req.userRoll = decoded.rollNumber || 'SUPERVISOR';
+      req.userName = decoded.name || 'Supervisor';
       req.userRole = normRole;
       next();
     } else {
@@ -75,5 +109,7 @@ const verifyAdmin = (req, res, next) => {
 
 module.exports = {
   verifyToken,
-  verifyAdmin
+  verifyAdmin,
+  getJwtSecret,
+  getAdminSecret
 };

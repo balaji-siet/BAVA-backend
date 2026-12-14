@@ -27,7 +27,7 @@ async function runExtendedTests() {
   let res = await makeRequest({
     hostname: TEST_HOST, port: 5000, path: '/api/login', method: 'POST',
     headers: { 'Content-Type': 'application/json' }
-  }, { roll_number: 'admin', password: 'shakthi_mess_supervisor_token_xyz' });
+  }, { roll_number: 'admin', password: 'generate_a_secure_random_admin_secret_for_production' });
   const adminToken = res.body.token;
 
   // Get student token

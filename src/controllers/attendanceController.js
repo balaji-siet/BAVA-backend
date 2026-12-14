@@ -1,79 +1,261 @@
+const mongoose = require('mongoose');
 const Attendance = require('../models/Attendance');
 const Student = require('../models/Student');
+const { getIndiaDateString } = require('../utils/dateUtils');
+
+// Permitted status and verification method configurations
+const VALID_ATTENDANCE_STATUSES = ['present', 'absent'];
+const VALID_VERIFICATION_METHODS = ['supervisor', 'manual', 'nfc', 'qr', 'biometric'];
+const SUPERVISOR_ROLES = ['supervisor', 'admin', 'manager'];
 
 // POST /api/attendance/mark
+// POLICY: Mess attendance requires Supervisor or hardware NFC scanner authorization.
+// Students are blocked from self-marking attendance directly.
 const markAttendance = async (req, res) => {
-  const student_id = req.body.student_id || req.userId;
-  const roll_number = req.body.roll_number || req.userRoll;
-  const meal_type = req.body.meal_type;
-  const attendance_date = req.body.attendance_date || req.body.date || new Date().toISOString().split('T')[0];
-  const { attendance_status, verification_method } = req.body;
+  const userId = req.userId;
+  const userRole = req.userRole;
 
-  if (!meal_type) {
+  // 1. Strict Authentication & Role Claim Verification
+  if (!userId || !userRole) {
+    return res.status(401).json({ error: 'Authentication and verified role claim required to mark attendance.' });
+  }
+
+  // 2. Enforce Approved Attendance Policy: Block Student Self-Attendance
+  if (userRole === 'student') {
+    return res.status(403).json({
+      error: 'Forbidden: Attendance marking requires Supervisor or verified NFC scanner authorization. Students cannot mark attendance directly.'
+    });
+  }
+
+  if (!SUPERVISOR_ROLES.includes(userRole)) {
+    return res.status(403).json({ error: 'Forbidden: Unsupported user role for attendance marking.' });
+  }
+
+  const { meal_type } = req.body;
+  if (!meal_type || typeof meal_type !== 'string') {
     return res.status(400).json({ error: 'Meal Type is required.' });
   }
 
+  const normMeal = meal_type.trim().toLowerCase();
+  const validMeals = ['breakfast', 'lunch', 'dinner'];
+  if (!validMeals.includes(normMeal)) {
+    return res.status(400).json({ error: 'Invalid meal type. Must be breakfast, lunch, or dinner.' });
+  }
+
+  // 3. Validate attendance_status against explicitly permitted values
+  const rawStatus = req.body.attendance_status !== undefined
+    ? String(req.body.attendance_status).trim().toLowerCase()
+    : 'present';
+  if (!VALID_ATTENDANCE_STATUSES.includes(rawStatus)) {
+    return res.status(400).json({ error: 'Invalid attendance status. Permitted values: present, absent.' });
+  }
+
+  // 4. Validate verification_method
+  let methodVal = 'supervisor';
+  if (req.body.verification_method !== undefined) {
+    const rawMethod = String(req.body.verification_method).trim().toLowerCase();
+    if (!VALID_VERIFICATION_METHODS.includes(rawMethod)) {
+      return res.status(400).json({ error: 'Invalid verification method.' });
+    }
+    methodVal = rawMethod;
+  }
+
+  // 5. Validate attendance date
+  const todayStr = getIndiaDateString();
+  const requestedDate = req.body.attendance_date || req.body.date;
+  let attendance_date = todayStr;
+
+  if (requestedDate) {
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    if (!datePattern.test(requestedDate)) {
+      return res.status(400).json({ error: 'Invalid date format. Expected YYYY-MM-DD.' });
+    }
+    // Attendance date cannot be in the future
+    if (requestedDate > todayStr) {
+      return res.status(400).json({ error: 'Attendance date cannot be in the future.' });
+    }
+    attendance_date = requestedDate;
+  }
+
   try {
-    let student = null;
-    if (student_id) {
-      student = await Student.findById(student_id);
+    const targetStudentId = req.body.student_id;
+    const targetRoll = req.body.roll_number ? String(req.body.roll_number).trim().toUpperCase() : null;
+
+    if (!targetStudentId && !targetRoll) {
+      return res.status(400).json({ error: 'Student ID or Roll Number is required to mark attendance.' });
     }
-    if (!student && roll_number) {
-      student = await Student.findOne({ roll_number });
+
+    let studentById = null;
+    let studentByRoll = null;
+
+    // Strict validation of student_id if provided
+    if (targetStudentId) {
+      if (!mongoose.isValidObjectId(targetStudentId)) {
+        return res.status(400).json({ error: 'Invalid Student ID format.' });
+      }
+      studentById = await Student.findById(targetStudentId);
+      if (!studentById) {
+        return res.status(404).json({ error: 'Student not found with provided Student ID.' });
+      }
     }
 
-    const rNumber = student ? student.roll_number : (roll_number || 'UNKNOWN');
-    const statusVal = attendance_status || 'present';
-    const methodVal = verification_method || 'nfc';
+    // Strict validation of roll_number if provided
+    if (targetRoll) {
+      studentByRoll = await Student.findOne({ roll_number: targetRoll });
+      if (!studentByRoll) {
+        return res.status(404).json({ error: 'Student not found with provided Roll Number.' });
+      }
+    }
 
-    const attendanceRecord = await Attendance.findOneAndUpdate(
-      {
-        $or: [
-          { roll_number: rNumber, attendance_date, meal_type },
-          { student_id: student ? student._id : student_id, attendance_date, meal_type }
-        ]
-      },
-      {
-        student_id: student ? student._id : student_id,
-        roll_number: rNumber,
-        meal_type,
-        attendance_date,
-        attendance_status: statusVal,
-        verification_method: methodVal
-      },
-      { upsert: true, new: true, returnDocument: 'after' }
-    );
+    // If both are provided, both MUST resolve to the same Student
+    if (targetStudentId && targetRoll) {
+      if (String(studentById._id) !== String(studentByRoll._id) || studentById.roll_number.toUpperCase() !== targetRoll) {
+        return res.status(400).json({ error: 'Conflicting Student ID and Roll Number provided. Both must resolve to the same student.' });
+      }
+    }
 
-    res.status(200).json({ message: 'Attendance marked successfully', record: attendanceRecord });
-    console.log("Attendance Saved");
+    const student = studentById || studentByRoll;
+    if (!student) {
+      return res.status(404).json({ error: 'Cannot mark attendance: Student identity not found.' });
+    }
+
+    const rNumber = student.roll_number.toUpperCase();
+
+    // Concurrency safe upsert with compound unique index
+    let attendanceRecord;
+    try {
+      attendanceRecord = await Attendance.findOneAndUpdate(
+        {
+          roll_number: rNumber,
+          attendance_date,
+          meal_type: normMeal
+        },
+        {
+          $set: {
+            student_id: student._id,
+            roll_number: rNumber,
+            meal_type: normMeal,
+            attendance_date,
+            attendance_status: rawStatus,
+            verification_method: methodVal
+          }
+        },
+        { upsert: true, new: true, returnDocument: 'after' }
+      );
+    } catch (upsertError) {
+      if (upsertError.code === 11000) {
+        // Race condition: another thread inserted between find and upsert. Recover by updating existing document.
+        attendanceRecord = await Attendance.findOneAndUpdate(
+          {
+            roll_number: rNumber,
+            attendance_date,
+            meal_type: normMeal
+          },
+          {
+            $set: {
+              student_id: student._id,
+              roll_number: rNumber,
+              meal_type: normMeal,
+              attendance_date,
+              attendance_status: rawStatus,
+              verification_method: methodVal
+            }
+          },
+          { new: true, returnDocument: 'after' }
+        );
+      } else {
+        throw upsertError;
+      }
+    }
+
+    return res.status(200).json({ message: 'Attendance marked successfully', record: attendanceRecord });
   } catch (error) {
-    console.error("Mongo Error Details:", error);
-    res.status(500).json({ error: 'Database connection failed' });
+    console.error('Mark attendance error:', error);
+    return res.status(500).json({ error: 'Database connection failed' });
   }
 };
 
 // GET /api/attendance/student
 const getStudentAttendance = async (req, res) => {
-  const studentId = req.userId;
+  const userId = req.userId;
+  const userRoll = req.userRoll;
+  const userRole = req.userRole;
+
+  // 1. Strict Authentication & Role Claim Verification
+  if (!userId || !userRole) {
+    return res.status(401).json({ error: 'Authentication and verified role claim required.' });
+  }
+
+  const validRoles = ['student', ...SUPERVISOR_ROLES];
+  if (!validRoles.includes(userRole)) {
+    return res.status(403).json({ error: 'Forbidden: Unsupported user role.' });
+  }
 
   try {
-    let student = null;
-    if (studentId) {
-      student = await Student.findById(studentId);
+    if (userRole === 'student') {
+      let studentById = null;
+      let studentByRoll = null;
+
+      if (mongoose.isValidObjectId(userId)) {
+        studentById = await Student.findById(userId);
+      }
+      if (userRoll) {
+        studentByRoll = await Student.findOne({ roll_number: String(userRoll).trim().toUpperCase() });
+      }
+
+      // Check consistency between token claims
+      if (studentById && userRoll && studentById.roll_number.toUpperCase() !== String(userRoll).trim().toUpperCase()) {
+        return res.status(403).json({ error: 'Forbidden: Token identity claims are contradictory.' });
+      }
+      if (studentByRoll && mongoose.isValidObjectId(userId) && String(studentByRoll._id) !== String(userId)) {
+        return res.status(403).json({ error: 'Forbidden: Token identity claims are contradictory.' });
+      }
+
+      const student = studentById || studentByRoll;
+
+      const orConditions = [];
+      if (student) {
+        orConditions.push({ student_id: student._id });
+        orConditions.push({ roll_number: student.roll_number.toUpperCase() });
+      } else if (userRoll) {
+        // Supported fallback for tokens carrying verified roll claim
+        orConditions.push({ roll_number: String(userRoll).trim().toUpperCase() });
+      }
+
+      // If token identity is unresolvable in database and has no verified userRoll claim, fail closed (404)
+      if (orConditions.length === 0) {
+        return res.status(404).json({ error: 'Authenticated student account could not be found. Please reauthenticate.' });
+      }
+
+      // Prevent cross-account data leaks
+      const requestedRoll = (req.query && req.query.roll_number) ? String(req.query.roll_number).trim().toUpperCase() : null;
+      const effectiveRoll = student ? student.roll_number.toUpperCase() : String(userRoll).trim().toUpperCase();
+
+      if (requestedRoll && requestedRoll !== effectiveRoll) {
+        return res.status(403).json({ error: 'Forbidden: Cannot access attendance records of another student.' });
+      }
+
+      // Strictly query authenticated student's records
+      const records = await Attendance.find({ $or: orConditions }).sort({ attendance_date: -1 });
+
+      return res.status(200).json(records);
+    } else if (SUPERVISOR_ROLES.includes(userRole)) {
+      const requestedRoll = (req.query && req.query.roll_number) ? String(req.query.roll_number).trim().toUpperCase() : null;
+      if (!requestedRoll) {
+        return res.status(400).json({ error: 'Roll number query parameter is required for supervisor student lookup.' });
+      }
+
+      const student = await Student.findOne({ roll_number: requestedRoll });
+      const query = student
+        ? { $or: [{ student_id: student._id }, { roll_number: requestedRoll }] }
+        : { roll_number: requestedRoll };
+
+      const records = await Attendance.find(query).sort({ attendance_date: -1 });
+      return res.status(200).json(records);
     }
-    const rollNumber = student ? student.roll_number : req.query.roll_number;
-
-    const records = await Attendance.find({
-      $or: [
-        { student_id: studentId },
-        { roll_number: rollNumber }
-      ]
-    }).sort({ attendance_date: -1 });
-
-    res.status(200).json(records);
   } catch (error) {
     console.error('Get student attendance error:', error);
-    res.status(500).json({ error: 'Database connection failed' });
+    return res.status(500).json({ error: 'Database connection failed' });
   }
 };
 

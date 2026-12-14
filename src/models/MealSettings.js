@@ -19,6 +19,10 @@ const MealSettingsSchema = new mongoose.Schema({
     type: MealWindowSchema,
     default: () => ({ open_time: '10:30', close_time: '13:00', enabled: true, sms_sent: false })
   },
+  snacks: {
+    type: MealWindowSchema,
+    default: () => ({ open_time: '13:00', close_time: '15:00', enabled: true, sms_sent: false })
+  },
   dinner: {
     type: MealWindowSchema,
     default: () => ({ open_time: '17:00', close_time: '20:00', enabled: true, sms_sent: false })

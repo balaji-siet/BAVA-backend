@@ -4,7 +4,8 @@ const { body, validationResult } = require('express-validator');
 const mongoose = require('mongoose');
 
 const { getMongoError } = require('../config/mongodb');
-const { getIndiaDateString } = require('../utils/dateUtils');
+const { getIndiaDateString, getIndiaTimeString } = require('../utils/dateUtils');
+const { dispatchSMS, normalizeIndianPhoneNumber, formatDateDisplay } = require('../services/smsService');
 
 const Student = require('../models/Student');
 const Supervisor = require('../models/Supervisor');
@@ -20,10 +21,12 @@ const reportController = require('../controllers/reportController');
 const notificationController = require('../controllers/notificationController');
 const menuController = require('../controllers/menuController');
 const feedbackController = require('../controllers/feedbackController');
+const ratingsController = require('../controllers/ratingsController');
 const mealSettingsController = require('../controllers/mealSettingsController');
 const nfcController = require('../controllers/nfcController');
 
 const { verifyToken, verifyAdmin } = require('../middleware/auth');
+const { isValidEmail, isValidPassword, validateIndianMobile } = require('../utils/validationUtils');
 const rateLimiter = require('../middleware/rateLimiter');
 
 // --- API HEALTH CHECK ROUTES ---
@@ -95,28 +98,64 @@ const validate = (req, res, next) => {
   next();
 };
 
-const registerValidation = [
-  body('name').notEmpty().withMessage('Name is required'),
-  body('roll_number').notEmpty().withMessage('Roll Number is required'),
-  body('department').notEmpty().withMessage('Department is required'),
-  body('email').isEmail().withMessage('Invalid email format'),
-  body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters long'),
+const studentRegisterValidation = [
+  body('name').trim().notEmpty().withMessage('Name is required'),
+  body('roll_number').trim().notEmpty().withMessage('Roll Number is required'),
+  body('department').trim().notEmpty().withMessage('Department is required'),
+  body('email').custom(isValidEmail).withMessage('Enter a valid email address.'),
+  body('mobile_number').custom((val, { req }) => validateIndianMobile(val || req.body.phone).isValid).withMessage('Enter a valid 10-digit mobile number.'),
+  body('password').custom(isValidPassword).withMessage('Password must contain at least 8 characters.'),
+  validate
+];
+
+const supervisorRegisterValidation = [
+  body('name').trim().notEmpty().withMessage('Name is required'),
+  body('employee_id').custom((val, { req }) => Boolean((val || req.body.roll_number || '').trim())).withMessage('Employee ID is required'),
+  body('email').custom(isValidEmail).withMessage('Enter a valid email address.'),
+  body('mobile_number').custom((val, { req }) => validateIndianMobile(val || req.body.phone).isValid).withMessage('Enter a valid 10-digit mobile number.'),
+  body('password').custom(isValidPassword).withMessage('Password must contain at least 8 characters.'),
   validate
 ];
 
 // --- AUTHENTICATION MODULE ---
-router.post('/student/register', rateLimiter(10, 15 * 60 * 1000), registerValidation, authController.studentRegister);
+router.post('/student/register', rateLimiter(10, 15 * 60 * 1000), studentRegisterValidation, authController.studentRegister);
 router.post('/student/login', rateLimiter(15, 15 * 60 * 1000), authController.studentLogin);
-router.post('/supervisor/register', rateLimiter(10, 15 * 60 * 1000), authController.supervisorRegister);
+router.post('/supervisor/register', rateLimiter(10, 15 * 60 * 1000), supervisorRegisterValidation, authController.supervisorRegister);
 router.post('/supervisor/login', rateLimiter(15, 15 * 60 * 1000), authController.supervisorLogin);
 
 // Auth Aliases for client compatibility
 router.post('/register', rateLimiter(10, 15 * 60 * 1000), (req, res, next) => {
-  const role = (req.body.role || '').toLowerCase();
-  if (role === 'supervisor' || role === 'admin' || req.body.employee_id) {
+  const role = typeof req.body.role === 'string' ? req.body.role.trim().toLowerCase() : '';
+
+  // 1. Explicitly reject any client attempting role escalation to admin
+  if (role === 'admin') {
+    return res.status(403).json({ error: 'Direct Admin registration is prohibited.', field: 'role' });
+  }
+
+  // 2. Validate payload role and identifier coherence
+  const hasRoll = Boolean(req.body.roll_number && String(req.body.roll_number).trim());
+  const hasEmp = Boolean(req.body.employee_id && String(req.body.employee_id).trim());
+
+  if (role === 'student' && hasEmp && !hasRoll) {
+    return res.status(400).json({ error: 'Invalid payload: Student registration cannot supply employee_id.' });
+  }
+  if (role === 'supervisor' && hasRoll && !hasEmp) {
+    return res.status(400).json({ error: 'Invalid payload: Supervisor registration cannot supply roll_number.' });
+  }
+  if (hasRoll && hasEmp && role !== 'supervisor') {
+    return res.status(400).json({ error: 'Ambiguous registration payload containing both roll_number and employee_id.' });
+  }
+
+  // 3. Deterministic routing:
+  if (role === 'supervisor' || (!hasRoll && hasEmp)) {
     return authController.supervisorRegister(req, res, next);
   }
-  return authController.studentRegister(req, res, next);
+
+  if (role === 'student' || (hasRoll && !hasEmp)) {
+    return authController.studentRegister(req, res, next);
+  }
+
+  return res.status(400).json({ error: 'Invalid registration request: Must specify valid role (student or supervisor).' });
 });
 router.post('/login', rateLimiter(15, 15 * 60 * 1000), authController.studentLogin);
 router.get('/me', verifyToken, authController.getMe);
@@ -159,20 +198,23 @@ router.get('/reservations/counts', verifyToken, async (req, res) => {
   try {
     const rawDate = req.query.date;
     const date = (rawDate ? String(rawDate).trim() : null) || getIndiaDateString();
-    const [breakfast, lunch, dinner] = await Promise.all([
+    const [breakfast, lunch, snacks, dinner] = await Promise.all([
       Reservation.countDocuments({ reservation_date: date, breakfast: true }),
       Reservation.countDocuments({ reservation_date: date, lunch: true }),
+      Reservation.countDocuments({ reservation_date: date, snacks: true }),
       Reservation.countDocuments({ reservation_date: date, dinner: true })
     ]);
     res.status(200).json({
       date,
       breakfast,
       lunch,
+      snacks,
       dinner,
       breakfast_count: breakfast,
       lunch_count: lunch,
+      snacks_count: snacks,
       dinner_count: dinner,
-      total: breakfast + lunch + dinner
+      total: breakfast + lunch + snacks + dinner
     });
   } catch (err) {
     console.error('[reservations/counts] error:', err);
@@ -193,8 +235,8 @@ router.get('/sms/logs', verifyAdmin, mealSettingsController.getSMSLogs);
 router.post('/attendance/mark', verifyToken, attendanceController.markAttendance);
 router.get('/attendance/student', verifyToken, attendanceController.getStudentAttendance);
 router.get('/attendance/all', verifyAdmin, attendanceController.getAllAttendance);
-router.get('/attendance/today', nfcController.getTodayNfcAttendance);
-router.get('/attendance/history', async (req, res) => {
+router.get('/attendance/today', verifyAdmin, nfcController.getTodayNfcAttendance);
+router.get('/attendance/history', verifyAdmin, async (req, res) => {
   try {
     const { start, end } = req.query;
     const startDate = start || '2026-05-01';
@@ -214,10 +256,11 @@ router.get('/attendance/history', async (req, res) => {
     attendance.forEach(item => {
       const d = item._id.date;
       if (!map[d]) {
-        map[d] = { date: d, breakfast_count: 0, lunch_count: 0, dinner_count: 0 };
+        map[d] = { date: d, breakfast_count: 0, lunch_count: 0, snacks_count: 0, dinner_count: 0 };
       }
       if (item._id.meal === 'breakfast') map[d].breakfast_count = item.count;
       if (item._id.meal === 'lunch') map[d].lunch_count = item.count;
+      if (item._id.meal === 'snacks') map[d].snacks_count = item.count;
       if (item._id.meal === 'dinner') map[d].dinner_count = item.count;
     });
     
@@ -231,12 +274,12 @@ router.get('/attendance/history', async (req, res) => {
 
 // NFC Hardware & Dashboard Endpoints
 router.post('/nfc/scan', nfcController.scanNfc);
-router.get('/nfc/attendance/today', nfcController.getTodayNfcAttendance);
-router.get('/nfc/non-attending', nfcController.getNonAttendingStudents);
-router.get('/nfc/reports', nfcController.getAttendanceReports);
-router.get('/nfc/reports/export', nfcController.exportReport);
-router.get('/nfc/waste-analytics', nfcController.getWasteAnalytics);
-router.get('/nfc/dashboard-analytics', nfcController.getDashboardAnalytics);
+router.get('/nfc/attendance/today', verifyAdmin, nfcController.getTodayNfcAttendance);
+router.get('/nfc/non-attending', verifyAdmin, nfcController.getNonAttendingStudents);
+router.get('/nfc/reports', verifyAdmin, nfcController.getAttendanceReports);
+router.get('/nfc/reports/export', verifyAdmin, nfcController.exportReport);
+router.get('/nfc/waste-analytics', verifyAdmin, nfcController.getWasteAnalytics);
+router.get('/nfc/dashboard-analytics', verifyAdmin, nfcController.getDashboardAnalytics);
 router.get('/nfc/attendance/me', verifyToken, nfcController.getStudentAttendance);
 router.get('/nfc/attendance/student/:rollNumber', verifyAdmin, nfcController.getStudentAttendanceByRollNumber);
 
@@ -277,39 +320,111 @@ router.put('/menu/update', verifyAdmin, menuController.updateMenu);
 router.delete('/menu/delete', verifyAdmin, menuController.deleteMenu);
 router.get('/menu', verifyToken, menuController.getTodayMenu);
 
-// --- FEEDBACK MODULE ---
+// --- FEEDBACK & COMPLAINT RESOLUTION MODULE ---
 router.post('/feedback', verifyToken, feedbackController.submitFeedback);
 router.post('/feedback/submit', verifyToken, feedbackController.submitFeedback);
+router.get('/feedback/my', verifyToken, feedbackController.getMyFeedback);
+router.get('/feedback/counts', verifyAdmin, feedbackController.getComplaintCounts);
+router.patch('/feedback/:id/status', verifyAdmin, feedbackController.updateComplaintStatus);
 router.get('/feedback', verifyAdmin, feedbackController.getAllFeedback);
 router.get('/feedback/summary', verifyToken, feedbackController.getFeedbackSummary);
-router.get('/ratings/today', verifyToken, feedbackController.getTodayRatings);
+router.get('/ratings/today', verifyToken, ratingsController.getTodayRatings);
+router.post('/ratings', verifyToken, ratingsController.saveRating);
+router.get('/ratings/analytics', verifyAdmin, ratingsController.getRatingAnalytics);
 
 // --- DEBUG & TIME SIMULATION HELPERS ---
-router.get('/debug/time', reservationController.getDebugInfo);
-router.post('/debug/trigger-notification', async (req, res) => {
+router.get('/debug/time', verifyToken, reservationController.getDebugInfo);
+router.post('/debug/trigger-notification', verifyAdmin, async (req, res) => {
+  // 1. Unconditionally forbidden on Render production regardless of environment flags
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(403).json({
+      success: false,
+      error: 'Debug notification endpoint is disabled in production environments.'
+    });
+  }
+
+  // 2. Disabled by default in non-production; requires explicit opt-in flag
+  const isExplicitlyEnabled = process.env.ENABLE_DEBUG_NOTIFICATIONS === 'true';
+  if (!isExplicitlyEnabled) {
+    return res.status(403).json({
+      success: false,
+      error: 'Debug notification endpoint is disabled by default. Requires ENABLE_DEBUG_NOTIFICATIONS=true in non-production environments.'
+    });
+  }
+
   try {
     const { mealType, date, time, phoneNumber } = req.body || {};
-    const targetMeal = mealType || 'lunch';
+    const targetMeal = (mealType || 'lunch').toLowerCase().trim();
     const targetDate = date || getIndiaDateString();
+    const targetTime = time || getIndiaTimeString();
     const targetPhone = phoneNumber || '8015667502';
-    
+
+    // 1. Phone number normalization & validation
+    const phoneNorm = normalizeIndianPhoneNumber(targetPhone);
+    if (!phoneNorm.isValid) {
+      return res.status(400).json({
+        success: false,
+        error: phoneNorm.error,
+        sms: {
+          accepted: false,
+          error: phoneNorm.error
+        }
+      });
+    }
+
+    // 2. Authoritative Reservation count
     const count = await Reservation.countDocuments({
       reservation_date: targetDate,
       [targetMeal]: true
     });
-    
-    const smsLog = `Sri Shakthi Smart Mess final ${targetMeal.toUpperCase()} report for ${targetDate}: ${count} student(s) confirmed. Cutoff closed at ${time || '10:00 PM'}. SMS dispatched to ${targetPhone}.`;
+
+    const dateFormatted = formatDateDisplay(targetDate);
+    const mealTitle = targetMeal.charAt(0).toUpperCase() + targetMeal.slice(1);
+    const messageBody = `SMART MESS\nReservation Closed\n\nMeal:\n${mealTitle}\n\nDate:\n${dateFormatted}\n\nReservation Closed:\n${targetTime}\n\nTotal Students Reserved:\n${count}\n\nPlease prepare food for approximately ${count} students.\n\nSMART MESS System`;
+
+    // 3. Dispatch SMS through configured provider
+    const smsResult = await dispatchSMS({
+      to: phoneNorm.e164,
+      messageBody,
+      metadata: {
+        meal: targetMeal,
+        date: targetDate,
+        cutoff_time: targetTime,
+        count
+      }
+    });
+
+    const smsLog = `Sri Shakthi Smart Mess final ${targetMeal.toUpperCase()} report for ${targetDate}: ${count} student(s) confirmed. Cutoff closed at ${targetTime}. Provider: ${smsResult.provider}, Accepted: ${smsResult.accepted}.`;
     console.log(`[SMS DISPATCH] ${smsLog}`);
-    
-    res.status(200).json({
+
+    if (!smsResult.accepted) {
+      return res.status(200).json({
+        success: false,
+        message: 'SMS dispatch failed',
+        count,
+        sms: smsResult,
+        error: smsResult.error || 'SMS dispatch failed',
+        log: smsLog
+      });
+    }
+
+    return res.status(200).json({
       success: true,
-      message: 'Notification triggered successfully',
+      message: 'Cutoff notification sent to SMS provider',
       count,
+      sms: smsResult,
       log: smsLog
     });
   } catch (err) {
     console.error('Trigger notification error:', err);
-    res.status(500).json({ error: 'Failed to trigger notification' });
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to trigger notification',
+      sms: {
+        accepted: false,
+        error: err.message || 'Internal server error'
+      }
+    });
   }
 });
 

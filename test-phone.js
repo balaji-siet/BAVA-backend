@@ -46,7 +46,7 @@ async function run() {
   r = await req({
     hostname: TEST_HOST, port: 5000, path: '/api/login', method: 'POST',
     headers: { 'Content-Type': 'application/json' }
-  }, { roll_number: 'admin', password: 'shakthi_mess_supervisor_token_xyz' });
+  }, { roll_number: 'admin', password: 'generate_a_secure_random_admin_secret_for_production' });
   console.log('4. POST /api/login {roll_number: admin} →', r.s, r.b.user ? `OK: ${r.b.user.name} (role: ${r.b.user.role})` : `FAIL: ${r.b.error}`);
 
   // 5. Registration via /api/register (what the phone sends)

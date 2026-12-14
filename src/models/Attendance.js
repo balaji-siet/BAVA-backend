@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const attendanceSchema = new mongoose.Schema({
   student_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Student' },
   roll_number: { type: String, required: true, index: true },
-  meal_type: { type: String, enum: ['breakfast', 'lunch', 'dinner'], required: true },
+  meal_type: { type: String, enum: ['breakfast', 'lunch', 'snacks', 'dinner'], required: true },
   attendance_date: { type: String, required: true, index: true }, // YYYY-MM-DD
   attendance_status: { type: String, default: 'present' },
   verification_method: { type: String, default: 'nfc' }

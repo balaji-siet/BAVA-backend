@@ -67,6 +67,7 @@ async function registerAndLogin(label) {
     roll_number: roll,
     department: 'CSE',
     email,
+    mobile_number: '9876543210',
     password,
   });
   const login = await makeRequest('POST', '/api/student/login', { email, password });

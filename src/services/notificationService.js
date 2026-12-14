@@ -21,7 +21,7 @@ function getSimulatedDateStr(offsetDays = 0) {
 // Authoritative demand counter matching Supervisor Dashboard & mealSettingsController
 async function getAuthoritativeDemandCount(mealType, targetDate) {
   const normalizedMeal = (mealType || '').toLowerCase().trim();
-  if (!['breakfast', 'lunch', 'dinner'].includes(normalizedMeal)) {
+  if (!['breakfast', 'lunch', 'snacks', 'dinner'].includes(normalizedMeal)) {
     throw new Error(`Invalid meal type: ${mealType}`);
   }
 
@@ -187,7 +187,7 @@ async function checkScheduledCutoffs() {
 
   for (const doc of settingsList) {
     const targetDate = doc.date;
-    const meals = ['breakfast', 'lunch', 'dinner'];
+    const meals = ['breakfast', 'lunch', 'snacks', 'dinner'];
 
     for (const m of meals) {
       const windowCfg = doc[m];
@@ -237,6 +237,65 @@ async function sendMealReport(mealType, targetDate, customTime, customPhoneNumbe
   }
 }
 
+// Dispatches push notification to student regarding complaint status change
+async function dispatchComplaintNotification(complaintDoc, newStatus, remark, supervisorName) {
+  if (!complaintDoc) return { success: false, reason: 'NO_COMPLAINT_DOC' };
+
+  try {
+    const studentQuery = [];
+    if (complaintDoc.student_id) studentQuery.push(String(complaintDoc.student_id));
+    if (complaintDoc.roll_number) studentQuery.push(String(complaintDoc.roll_number).trim().toUpperCase());
+
+    const activeTokens = await PushToken.find({
+      userId: { $in: studentQuery },
+      role: 'student',
+      enabled: true
+    }).lean();
+
+    if (!activeTokens || activeTokens.length === 0) {
+      console.log(`[PushService] No active student push token for complaint ${complaintDoc._id} (student: ${complaintDoc.roll_number})`);
+      return { success: true, count: 0, reason: 'NO_ACTIVE_TOKEN' };
+    }
+
+    const mealDisplay = (complaintDoc.meal_type || 'meal').toUpperCase();
+    let title = 'Feedback Update';
+    let body = `Your ${mealDisplay} feedback status was updated to ${newStatus}.`;
+
+    if (newStatus === 'IN_PROGRESS') {
+      title = '🔍 Complaint In Progress';
+      body = `A supervisor is currently reviewing your ${mealDisplay} feedback.${remark ? ` Note: ${remark}` : ''}`;
+    } else if (newStatus === 'RESOLVED') {
+      title = '✅ Complaint Resolved';
+      body = `Your ${mealDisplay} complaint has been resolved.${remark ? ` Resolution: ${remark}` : ''}`;
+    } else if (newStatus === 'REJECTED') {
+      title = '❌ Complaint Update';
+      body = `Your ${mealDisplay} complaint was reviewed.${remark ? ` Reason: ${remark}` : ''}`;
+    }
+
+    const messages = activeTokens.map(tokenDoc => ({
+      to: tokenDoc.pushToken,
+      sound: 'default',
+      title,
+      body,
+      channelId: 'complaint-status',
+      priority: 'high',
+      data: {
+        type: 'COMPLAINT_STATUS_UPDATE',
+        complaintId: String(complaintDoc._id),
+        status: newStatus,
+        mealType: complaintDoc.meal_type,
+        remark: remark || ''
+      }
+    }));
+
+    const result = await sendExpoPushNotifications(messages);
+    return result;
+  } catch (err) {
+    console.warn('[PushService] Error dispatching complaint notification:', err.message || err);
+    return { success: false, error: err.message || 'Notification error' };
+  }
+}
+
 function initializeSchedules() {
   console.log('[NotificationService] Initializing dynamic cutoff scheduler (every minute)...');
 
@@ -256,6 +315,7 @@ module.exports = {
   getAuthoritativeDemandCount,
   sendExpoPushNotifications,
   dispatchDemandNotification,
+  dispatchComplaintNotification,
   checkScheduledCutoffs,
   sendMealReport,
   initializeSchedules,

@@ -18,6 +18,7 @@ const MenuSchema = new mongoose.Schema({
   day_of_week: { type: String, default: '' },
   breakfast: { type: MealDetailSchema, default: () => ({ name: 'Breakfast', items: ['Idli', 'Sambar', 'Chutney', 'Tea/Coffee'], status: 'Available', calories: 350 }) },
   lunch: { type: MealDetailSchema, default: () => ({ name: 'Lunch', items: ['Rice', 'Sambar', 'Curry', 'Rasum', 'Curd'], status: 'Available', calories: 650 }) },
+  snacks: { type: MealDetailSchema, default: () => ({ name: 'Snacks', items: ['Tea/Coffee', 'Samosa', 'Biscuits'], status: 'Available', calories: 250 }) },
   dinner: { type: MealDetailSchema, default: () => ({ name: 'Dinner', items: ['Chapati', 'Dal', 'Rice', 'Curd'], status: 'Available', calories: 500 }) },
   is_published: { type: Boolean, default: true },
   special_notice: { type: String, default: '' },

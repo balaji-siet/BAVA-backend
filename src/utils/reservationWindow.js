@@ -1,6 +1,6 @@
 const MealSettings = require('../models/MealSettings');
 
-const MEALS = ['breakfast', 'lunch', 'dinner'];
+const MEALS = ['breakfast', 'lunch', 'snacks', 'dinner'];
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -8,23 +8,29 @@ const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const DEFAULT_TIMINGS = {
   breakfast: { open_time: '06:00', close_time: '09:30', enabled: true, sms_sent: false },
   lunch: { open_time: '10:30', close_time: '13:00', enabled: true, sms_sent: false },
+  snacks: { open_time: '13:00', close_time: '15:00', enabled: true, sms_sent: false },
   dinner: { open_time: '17:00', close_time: '20:00', enabled: true, sms_sent: false }
 };
 
 function getBusinessNow() {
-  if (process.env.DEBUG_NOW_IST) {
-    const debugValue = process.env.DEBUG_NOW_IST.trim();
-    const [datePart, timePart = '00:00'] = debugValue.split(/[ T]/);
-    const debug = parseIndiaDateTime(datePart, timePart.slice(0, 5));
-    if (debug) return debug;
+  // In production, NEVER honor simulated time overrides under any circumstances
+  if (process.env.NODE_ENV !== 'production') {
+    if (process.env.DEBUG_NOW_IST) {
+      const debugValue = process.env.DEBUG_NOW_IST.trim();
+      const [datePart, timePart = '00:00'] = debugValue.split(/[ T]/);
+      const debug = parseIndiaDateTime(datePart, timePart.slice(0, 5));
+      if (debug) return debug;
+    }
+
+    const offsetHrs = parseInt(process.env.DEBUG_TIME_OFFSET_HRS || '0', 10);
+    if (offsetHrs !== 0) {
+      const simulated = new Date();
+      simulated.setHours(simulated.getHours() + offsetHrs);
+      return simulated;
+    }
   }
 
-  const now = new Date();
-  const offsetHrs = parseInt(process.env.DEBUG_TIME_OFFSET_HRS || '0', 10);
-  if (offsetHrs !== 0) {
-    now.setHours(now.getHours() + offsetHrs);
-  }
-  return now;
+  return new Date();
 }
 
 function parseIndiaDateTime(dateStr, timeStr = '00:00') {
@@ -148,6 +154,7 @@ function getMealWindowSnapshot(settings, date, now = getBusinessNow()) {
 }
 
 module.exports = {
+  DATE_RE,
   MEALS,
   DEFAULT_TIMINGS,
   getBusinessNow,

@@ -30,7 +30,7 @@ function runScript(scriptRelativePath) {
     console.log(`\n>>> RUNNING: node ${scriptRelativePath} ...`);
     const child = spawn(process.execPath, [fullPath], {
       cwd: path.join(__dirname, '..'),
-      env: { ...process.env, MONGODB_URI: 'mongodb://127.0.0.1:27017/smartmess_test', NODE_ENV: 'development', PORT: '5000' },
+      env: { ...process.env, MONGODB_URI: 'mongodb://127.0.0.1:27017/smartmess_test', NODE_ENV: 'development', PORT: '5000', JWT_SECRET: 'test_isolated_jwt_secret_98765', ADMIN_SECRET: 'test_isolated_admin_secret_43210' },
       stdio: 'inherit'
     });
     child.on('close', (code) => {
@@ -56,7 +56,7 @@ function runScript(scriptRelativePath) {
     console.log('2. Starting backend server on port 5000...');
     serverProcess = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], {
       cwd: path.join(__dirname, '..'),
-      env: { ...process.env, MONGODB_URI: 'mongodb://127.0.0.1:27017/smartmess_test', NODE_ENV: 'development', PORT: '5000' },
+      env: { ...process.env, MONGODB_URI: 'mongodb://127.0.0.1:27017/smartmess_test', NODE_ENV: 'development', PORT: '5000', JWT_SECRET: 'test_isolated_jwt_secret_98765', ADMIN_SECRET: 'test_isolated_admin_secret_43210' },
       stdio: ['ignore', 'pipe', 'pipe']
     });
     serverProcess.stdout.on('data', (data) => process.stdout.write(data));
@@ -82,6 +82,12 @@ function runScript(scriptRelativePath) {
     await runScript('scripts/idempotency_failure_injection_regression.js');
     await runScript('scripts/reservation_timing_cutoff_regression.js');
     await runScript('scripts/device_free_reservation_and_supervisor_counts_test.js');
+    await runScript('scripts/cutoff_simulator_and_sms_regression_test.js');
+    await runScript('scripts/registration_validation_regression_test.js');
+    await runScript('scripts/audit_phase_regression_test.js');
+    await runScript('scripts/registration_http_integration_test.js');
+    await runScript('scripts/security_hardening_http_test.js');
+    await runScript('src/tests/snacks_reservation_regression_test.js');
 
     console.log('\n============================================================');
     console.log('✅ ALL BACKEND REGRESSION SUITES COMPLETED SUCCESSFULLY!');

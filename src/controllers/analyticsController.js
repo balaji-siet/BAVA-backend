@@ -1,30 +1,33 @@
 const Student = require('../models/Student');
 const Reservation = require('../models/Reservation');
 const Attendance = require('../models/Attendance');
+const { getIndiaDateString, getIndiaTomorrowDateString } = require('../utils/dateUtils');
 
 // GET /api/dashboard
 const getDashboardAnalytics = async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getIndiaDateString();
 
     // 1. Total Active Students & Meal reservations for today (parallel countDocuments)
     const [
       totalStudents,
       breakfastReservations,
       lunchReservations,
+      snacksReservations,
       dinnerReservations,
       dailyAttendance
     ] = await Promise.all([
       Student.countDocuments({ status: 'active' }),
       Reservation.countDocuments({ reservation_date: today, breakfast: true }),
       Reservation.countDocuments({ reservation_date: today, lunch: true }),
+      Reservation.countDocuments({ reservation_date: today, snacks: true }),
       Reservation.countDocuments({ reservation_date: today, dinner: true }),
       Attendance.countDocuments({ attendance_date: today, attendance_status: 'present' })
     ]);
 
     // 2. Weekly Attendance (past 7 days) & Monthly Attendance (past 30 days)
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const sevenDaysAgo = getIndiaDateString(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
+    const thirtyDaysAgo = getIndiaDateString(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000));
 
     const [
       weeklyAttendance,
@@ -54,6 +57,7 @@ const getDashboardAnalytics = async (req, res) => {
       totalStudents,
       breakfastReservations,
       lunchReservations,
+      snacksReservations,
       dinnerReservations,
       dailyAttendance,
       weeklyAttendance,
@@ -183,15 +187,13 @@ const getLeaderboard = async (req, res) => {
 // GET /api/forecast or /api/forecasts
 const getForecast = async (req, res) => {
   try {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const tomStr = tomorrow.toISOString().split('T')[0];
+    const tomStr = getIndiaTomorrowDateString();
+    const today = getIndiaDateString();
 
-    const today = new Date().toISOString().split('T')[0];
-
-    const [bCount, lCount, dCount, activeStudents] = await Promise.all([
+    const [bCount, lCount, sCount, dCount, activeStudents] = await Promise.all([
       Reservation.countDocuments({ reservation_date: today, breakfast: true }),
       Reservation.countDocuments({ reservation_date: today, lunch: true }),
+      Reservation.countDocuments({ reservation_date: today, snacks: true }),
       Reservation.countDocuments({ reservation_date: today, dinner: true }),
       Student.countDocuments({ status: 'active' })
     ]);
@@ -201,6 +203,7 @@ const getForecast = async (req, res) => {
     const forecasts = [
       { date: tomStr, meal_type: 'breakfast', predicted_count: Math.max(bCount, Math.round(baseline * 0.75)) },
       { date: tomStr, meal_type: 'lunch', predicted_count: Math.max(lCount, Math.round(baseline * 0.85)) },
+      { date: tomStr, meal_type: 'snacks', predicted_count: Math.max(sCount, Math.round(baseline * 0.60)) },
       { date: tomStr, meal_type: 'dinner', predicted_count: Math.max(dCount, Math.round(baseline * 0.80)) }
     ];
 

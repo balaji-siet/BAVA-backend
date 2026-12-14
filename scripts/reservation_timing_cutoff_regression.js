@@ -128,8 +128,9 @@ async function reserveMeal({ student, roll, deviceToken, date, meal }) {
   check(cutoff.status === 200, 'exact cutoff boundary is allowed', `status=${cutoff.status}`);
 
   process.env.DEBUG_NOW_IST = '2026-09-15 06:31';
+  const { student: student2, roll: roll2, deviceToken: deviceToken2 } = await seedStudent();
   const countBeforeClosedAttempt = await Reservation.countDocuments({ reservation_date: date, breakfast: true });
-  let closed = await reserveMeal({ student, roll, deviceToken, date, meal: 'breakfast' });
+  let closed = await reserveMeal({ student: student2, roll: roll2, deviceToken: deviceToken2, date, meal: 'breakfast' });
   const countAfterClosedAttempt = await Reservation.countDocuments({ reservation_date: date, breakfast: true });
   check(closed.status === 403 && closed.data.code === 'RESERVATION_CLOSED', 'after cutoff is blocked', `status=${closed.status}, code=${closed.data.code}`);
   check(countAfterClosedAttempt === countBeforeClosedAttempt, 'closed attempt does not change supervisor count', `${countBeforeClosedAttempt} -> ${countAfterClosedAttempt}`);

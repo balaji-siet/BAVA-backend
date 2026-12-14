@@ -7,8 +7,29 @@ const studentSchema = new mongoose.Schema({
   year: { type: String, default: '1' },
   hostel_block: { type: String, default: 'A' },
   room_number: { type: String, default: '101' },
-  email: { type: String, required: true, unique: true, index: true },
-  phone: { type: String, default: '' },
+  email: {
+    type: String,
+    required: true,
+    unique: true,
+    index: true,
+    validate: {
+      validator: function(v) {
+        return /^[^\s@]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/.test(v);
+      },
+      message: 'Enter a valid email address.'
+    }
+  },
+  phone: {
+    type: String,
+    default: '',
+    validate: {
+      validator: function(v) {
+        if (!v) return true;
+        return /^[6-9]\d{9}$/.test(v);
+      },
+      message: 'Enter a valid 10-digit mobile number.'
+    }
+  },
   password: { type: String, required: true },
   nfc_card_id: { type: String, default: null, index: true },
   reservationDeviceTokenHash: { type: String, default: null, select: false },
@@ -16,6 +37,7 @@ const studentSchema = new mongoose.Schema({
   reservationDeviceLastUsedAt: { type: Date, default: null },
   reservationDeviceResetAt: { type: Date, default: null },
   points: { type: Number, default: 0 },
+  role: { type: String, default: 'student', enum: ['student'] },
   status: { type: String, default: 'active' }
 }, {
   timestamps: true

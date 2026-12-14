@@ -141,6 +141,7 @@ async function runConcurrencyIntegrityTests() {
       roll_number: dupRoll,
       department: 'CSE',
       email: dupEmail,
+      mobile_number: '9876543210',
       password: 'RacePassword123!'
     });
   });

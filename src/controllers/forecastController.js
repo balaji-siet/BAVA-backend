@@ -11,11 +11,12 @@ forecastSchema.index({ date: 1, meal_type: 1 }, { unique: true });
 const Forecast = mongoose.model('Forecast', forecastSchema);
 
 const Reservation = require('../models/Reservation');
+const { getIndiaDateString } = require('../utils/dateUtils');
 
 // Get future forecasts
 const getForecasts = async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getIndiaDateString();
     const storedForecasts = await Forecast.find().sort({ date: 1, meal_type: 1 });
 
     if (storedForecasts && storedForecasts.length > 0) {

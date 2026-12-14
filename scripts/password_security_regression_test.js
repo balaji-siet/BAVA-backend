@@ -75,6 +75,7 @@ async function runPasswordSecurityRegression() {
       roll_number: studentRoll,
       department: 'CSE',
       email: studentEmail,
+      mobile_number: '9876543210',
       password: studentPassword,
     });
     assert(studentReg.status === 201 || studentReg.status === 400, `Student registration reached backend (status=${studentReg.status})`);
@@ -83,7 +84,9 @@ async function runPasswordSecurityRegression() {
       name: 'Password Test Supervisor',
       employee_id: supervisorId,
       email: supervisorEmail,
+      mobile_number: '9876543210',
       password: supervisorPassword,
+      authorization_code: 'test_isolated_admin_secret_43210'
     });
     assert(supervisorReg.status === 201 || supervisorReg.status === 400, `Supervisor registration reached backend (status=${supervisorReg.status})`);
 

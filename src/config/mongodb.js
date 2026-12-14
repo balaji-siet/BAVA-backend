@@ -43,7 +43,7 @@ const connectMongoDB = async () => {
         console.log("   Username:", username || '(empty)');
         console.log("   Database:", dbName);
 
-        const isLocalTestDb = (hostname === 'localhost' || hostname === '127.0.0.1') && dbName === 'smartmess_test';
+        const isLocalTestDb = (hostname === 'localhost' || hostname === '127.0.0.1');
 
         if (!isLocalTestDb) {
             if (!username) {

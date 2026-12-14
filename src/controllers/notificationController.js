@@ -115,9 +115,24 @@ const unregisterPushToken = async (req, res) => {
 };
 
 // POST /api/notifications/test-supervisor-demand
-// Requires verifyAdmin
+// Requires verifyAdmin; strictly barred in production
 const triggerTestSupervisorDemand = async (req, res) => {
-  const { mealType, targetDate, kind } = req.body;
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(403).json({
+      success: false,
+      error: 'Test supervisor demand notification endpoint is disabled in production environments.'
+    });
+  }
+
+  const isExplicitlyEnabled = process.env.ENABLE_DEBUG_NOTIFICATIONS === 'true';
+  if (!isExplicitlyEnabled) {
+    return res.status(403).json({
+      success: false,
+      error: 'Test supervisor demand notification endpoint requires ENABLE_DEBUG_NOTIFICATIONS=true in non-production environments.'
+    });
+  }
+
+  const { mealType, targetDate, kind } = req.body || {};
 
   const mType = (mealType || 'lunch').toLowerCase();
   const tDate = targetDate || notificationService.getSimulatedDateStr();

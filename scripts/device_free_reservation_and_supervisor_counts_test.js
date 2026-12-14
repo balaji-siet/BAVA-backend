@@ -79,6 +79,7 @@ async function registerStudent(name, roll, email, password) {
     roll_number: roll,
     department: "CSE",
     email,
+    mobile_number: '9876543210',
     password
   });
   if (reg.status !== 201) throw new Error("Register failed: " + JSON.stringify(reg));
@@ -93,6 +94,7 @@ async function registerSupervisor(name, email, password) {
     employee_id: "EMP_SUP_" + Date.now(),
     department: "MESS_ADMIN",
     mobile_number: "9876543210",
+    authorization_code: "test_isolated_admin_secret_43210",
     email,
     password
   });

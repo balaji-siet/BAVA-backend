@@ -65,6 +65,7 @@ async function registerAndBindStudent(meal) {
     roll_number: roll,
     department: 'CSE',
     email,
+    mobile_number: '9876543210',
     password,
   });
   if (register.status !== 201) throw new Error(`register failed for ${meal}: ${register.status}`);

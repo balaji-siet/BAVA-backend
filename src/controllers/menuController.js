@@ -4,17 +4,17 @@ const { getIndiaDateString, getIndiaTomorrowDateString } = require('../utils/dat
 const DEFAULT_MENU_ITEMS = {
   breakfast: { name: 'Breakfast', items: ['Idli', 'Sambar', 'Coconut Chutney', 'Tea/Coffee'], is_veg: true, category: 'South Indian', description: 'Freshly steamed idlis served with hot sambar.', calories: 350, status: 'Available' },
   lunch: { name: 'Lunch', items: ['Steamed Rice', 'Sambar', 'Kootu/Poriyal', 'Rasum', 'Fresh Curd'], is_veg: true, category: 'Standard Mess Thali', description: 'Balanced traditional meal with rice and curries.', calories: 650, status: 'Available' },
+  snacks: { name: 'Snacks', items: ['Tea/Coffee', 'Samosa', 'Biscuits'], is_veg: true, category: 'Evening Refreshment', description: 'Evening snacks served hot with tea or coffee.', calories: 250, status: 'Available' },
   dinner: { name: 'Dinner', items: ['Wheat Chapati', 'Mixed Veg Kurma', 'Jeera Rice', 'Dal Tadka'], is_veg: true, category: 'North Indian', description: 'Soft chapatis served with flavorful kurma.', calories: 500, status: 'Available' }
 };
 
 function getTodayStr() {
-  return new Date().toISOString().split('T')[0];
+  return getIndiaDateString();
 }
 
 function getYesterdayStr() {
-  const d = new Date();
-  d.setDate(d.getDate() - 1);
-  return d.toISOString().split('T')[0];
+  const d = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  return getIndiaDateString(d);
 }
 
 let cachedTodayMenuDoc = null;
@@ -43,6 +43,7 @@ const getTodayMenu = async (req, res) => {
           date: todayStr,
           breakfast: DEFAULT_MENU_ITEMS.breakfast,
           lunch: DEFAULT_MENU_ITEMS.lunch,
+          snacks: DEFAULT_MENU_ITEMS.snacks,
           dinner: DEFAULT_MENU_ITEMS.dinner,
           is_published: true,
           updatedBy: 'System Default'
@@ -77,6 +78,7 @@ const getMenuByDate = async (req, res) => {
           date: targetDate,
           breakfast: DEFAULT_MENU_ITEMS.breakfast,
           lunch: DEFAULT_MENU_ITEMS.lunch,
+          snacks: DEFAULT_MENU_ITEMS.snacks,
           dinner: DEFAULT_MENU_ITEMS.dinner,
           is_published: true,
           updatedBy: 'System Default'
@@ -97,7 +99,7 @@ const getMenuByDate = async (req, res) => {
 // POST /api/menu (Supervisor Add/Edit Menu)
 const saveDailyMenu = async (req, res) => {
   try {
-    const { date, breakfast, lunch, dinner, special_notice, is_published } = req.body;
+    const { date, breakfast, lunch, snacks, dinner, special_notice, is_published } = req.body;
     const targetDate = date || getTodayStr();
 
     let menuDoc = await Menu.findOne({ date: targetDate });
@@ -129,6 +131,20 @@ const saveDailyMenu = async (req, res) => {
       if (lunch.calories !== undefined) menuDoc.lunch.calories = Number(lunch.calories) || 650;
       if (lunch.quantity !== undefined) menuDoc.lunch.quantity = Number(lunch.quantity) || 500;
       if (lunch.status !== undefined) menuDoc.lunch.status = lunch.status;
+    }
+
+    if (snacks) {
+      if (!menuDoc.snacks) menuDoc.snacks = {};
+      if (snacks.name !== undefined) menuDoc.snacks.name = snacks.name;
+      if (snacks.items) menuDoc.snacks.items = Array.isArray(snacks.items) ? snacks.items : snacks.items.split(',').map(s => s.trim());
+      if (snacks.description !== undefined) menuDoc.snacks.description = snacks.description;
+      if (snacks.is_veg !== undefined) menuDoc.snacks.is_veg = Boolean(snacks.is_veg);
+      if (snacks.category !== undefined) menuDoc.snacks.category = snacks.category;
+      if (snacks.prep_notes !== undefined) menuDoc.snacks.prep_notes = snacks.prep_notes;
+      if (snacks.image !== undefined) menuDoc.snacks.image = snacks.image;
+      if (snacks.calories !== undefined) menuDoc.snacks.calories = Number(snacks.calories) || 250;
+      if (snacks.quantity !== undefined) menuDoc.snacks.quantity = Number(snacks.quantity) || 500;
+      if (snacks.status !== undefined) menuDoc.snacks.status = snacks.status;
     }
 
     if (dinner) {
@@ -179,6 +195,7 @@ const duplicateYesterday = async (req, res) => {
 
     todayDoc.breakfast = { ...yesterdayMenu.breakfast };
     todayDoc.lunch = { ...yesterdayMenu.lunch };
+    todayDoc.snacks = yesterdayMenu.snacks ? { ...yesterdayMenu.snacks } : { ...DEFAULT_MENU_ITEMS.snacks };
     todayDoc.dinner = { ...yesterdayMenu.dinner };
     todayDoc.is_published = true;
     todayDoc.updatedBy = 'Duplicated from Yesterday';

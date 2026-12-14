@@ -8,6 +8,7 @@ const { getBusinessNow, getMealWindowSnapshot } = require('../utils/reservationW
 const DEFAULT_TIMINGS = {
   breakfast: { open_time: '06:00', close_time: '09:30', enabled: true, sms_sent: false },
   lunch: { open_time: '10:30', close_time: '13:00', enabled: true, sms_sent: false },
+  snacks: { open_time: '13:00', close_time: '15:00', enabled: true, sms_sent: false },
   dinner: { open_time: '17:00', close_time: '20:00', enabled: true, sms_sent: false }
 };
 
@@ -62,6 +63,7 @@ const getTodaySettings = async (req, res) => {
         date: todayStr,
         breakfast: DEFAULT_TIMINGS.breakfast,
         lunch: DEFAULT_TIMINGS.lunch,
+        snacks: DEFAULT_TIMINGS.snacks,
         dinner: DEFAULT_TIMINGS.dinner,
         updatedBy: 'System Default'
       });
@@ -99,6 +101,7 @@ const getSettingsByDate = async (req, res) => {
         date: dateStr,
         breakfast: DEFAULT_TIMINGS.breakfast,
         lunch: DEFAULT_TIMINGS.lunch,
+        snacks: DEFAULT_TIMINGS.snacks,
         dinner: DEFAULT_TIMINGS.dinner,
         updatedBy: 'System Default'
       });
@@ -122,9 +125,9 @@ const getSettingsByDate = async (req, res) => {
 // POST /api/meal-settings (Supervisor Update)
 const saveSettings = async (req, res) => {
   try {
-    const { date, breakfast, lunch, dinner } = req.body;
+    const { date, breakfast, lunch, snacks, dinner } = req.body;
     const targetDate = date || getTodayDateString();
-    for (const [meal, window] of Object.entries({ breakfast, lunch, dinner })) {
+    for (const [meal, window] of Object.entries({ breakfast, lunch, snacks, dinner })) {
       const error = validateMealWindow(meal, window);
       if (error) {
         return res.status(400).json({ code: 'INVALID_SCHEDULE', error });
@@ -151,6 +154,14 @@ const saveSettings = async (req, res) => {
       if (lunch.open_date !== undefined) settingsDoc.lunch.open_date = lunch.open_date;
       if (lunch.close_date !== undefined) settingsDoc.lunch.close_date = lunch.close_date;
       if (lunch.enabled !== undefined) settingsDoc.lunch.enabled = Boolean(lunch.enabled);
+    }
+
+    if (snacks) {
+      if (snacks.open_time) settingsDoc.snacks.open_time = snacks.open_time;
+      if (snacks.close_time) settingsDoc.snacks.close_time = snacks.close_time;
+      if (snacks.open_date !== undefined) settingsDoc.snacks.open_date = snacks.open_date;
+      if (snacks.close_date !== undefined) settingsDoc.snacks.close_date = snacks.close_date;
+      if (snacks.enabled !== undefined) settingsDoc.snacks.enabled = Boolean(snacks.enabled);
     }
 
     if (dinner) {
@@ -211,6 +222,17 @@ const copyTodayToTomorrow = async (req, res) => {
       sms_sent: false
     };
 
+    if (todaySettings.snacks) {
+      tomorrowDoc.snacks = {
+        open_time: todaySettings.snacks.open_time,
+        close_time: todaySettings.snacks.close_time,
+        open_date: tomorrowStr,
+        close_date: tomorrowStr,
+        enabled: todaySettings.snacks.enabled,
+        sms_sent: false
+      };
+    }
+
     tomorrowDoc.dinner = {
       open_time: todaySettings.dinner.open_time,
       close_time: todaySettings.dinner.close_time,
@@ -246,6 +268,7 @@ const resetToDefault = async (req, res) => {
 
     settingsDoc.breakfast = { ...DEFAULT_TIMINGS.breakfast };
     settingsDoc.lunch = { ...DEFAULT_TIMINGS.lunch };
+    settingsDoc.snacks = { ...DEFAULT_TIMINGS.snacks };
     settingsDoc.dinner = { ...DEFAULT_TIMINGS.dinner };
     settingsDoc.updatedBy = 'Reset to Default';
 
@@ -265,15 +288,16 @@ const resetToDefault = async (req, res) => {
 // Helper: Count live reservations from MongoDB using index-covered countDocuments
 async function getReservationCountsForDate(dateStr) {
   try {
-    const [breakfast, lunch, dinner] = await Promise.all([
+    const [breakfast, lunch, snacks, dinner] = await Promise.all([
       Reservation.countDocuments({ reservation_date: dateStr, breakfast: true }),
       Reservation.countDocuments({ reservation_date: dateStr, lunch: true }),
+      Reservation.countDocuments({ reservation_date: dateStr, snacks: true }),
       Reservation.countDocuments({ reservation_date: dateStr, dinner: true })
     ]);
 
-    return { breakfast, lunch, dinner, total: breakfast + lunch + dinner };
+    return { breakfast, lunch, snacks, dinner, total: breakfast + lunch + snacks + dinner };
   } catch (e) {
-    return { breakfast: 0, lunch: 0, dinner: 0, total: 0 };
+    return { breakfast: 0, lunch: 0, snacks: 0, dinner: 0, total: 0 };
   }
 }
 
@@ -289,7 +313,7 @@ async function checkCutoffsAndSendSMS() {
     let settings = await MealSettings.findOne({ date: todayStr });
     if (!settings) return;
 
-    const meals = ['breakfast', 'lunch', 'dinner'];
+    const meals = ['breakfast', 'lunch', 'snacks', 'dinner'];
     const counts = await getReservationCountsForDate(todayStr);
 
     for (const meal of meals) {

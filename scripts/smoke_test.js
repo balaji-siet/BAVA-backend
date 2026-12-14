@@ -71,6 +71,7 @@ function request(method, path, body = null, token = null) {
       roll_number: 'STD_SMOKE_' + Date.now(),
       department: 'CSE',
       email: 'smoke_std_' + Date.now() + '@test.local',
+      mobile_number: '9876543210',
       password: 'TestPassword123!',
       hostel_block: 'A',
       room_number: '202'
@@ -118,7 +119,8 @@ function request(method, path, body = null, token = null) {
       department: 'Mess Administration',
       email: 'smoke_sup_' + Date.now() + '@test.local',
       password: 'TestPassword123!',
-      role: 'supervisor'
+      role: 'supervisor',
+      authorization_code: 'test_isolated_admin_secret_43210'
     };
     const supReg = await request('POST', '/api/supervisor/register', supData);
     results.push({ test: 'POST /api/supervisor/register', status: supReg.status, ms: supReg.duration, ok: supReg.status === 201 });

@@ -2,26 +2,66 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const Student = require('../models/Student');
 const Supervisor = require('../models/Supervisor');
+const { isValidEmail, isValidPassword, validateIndianMobile } = require('../utils/validationUtils');
 require('dotenv').config();
 
-const JWT_SECRET = process.env.JWT_SECRET || 'super_secret_jwt_mess_token_123!';
+const { getJwtSecret, getAdminSecret } = require('../middleware/auth');
 
 // Register Student
 const studentRegister = async (req, res) => {
   console.log("Registration Request Received");
-  const { name, roll_number, department, hostel_block, room_number, mobile_number, email, password } = req.body;
+  const { name, roll_number, department, hostel_block, room_number, mobile_number, email, password, role } = req.body;
 
-  if (!name || !roll_number || !department || !email || !password) {
-    return res.status(400).json({ error: 'Required fields are missing.' });
+  // Role safety: Reject any attempt to self-assign admin or invalid role
+  const normalizedRole = typeof role === 'string' ? role.trim().toLowerCase() : 'student';
+  if (normalizedRole === 'admin') {
+    return res.status(403).json({ error: 'Direct Admin registration is prohibited.', field: 'role' });
+  }
+  if (normalizedRole !== 'student') {
+    return res.status(400).json({ error: 'Invalid role for Student registration.', field: 'role' });
+  }
+  if (req.body.employee_id && !roll_number) {
+    return res.status(400).json({ error: 'Student registration cannot contain employee_id.', field: 'employee_id' });
   }
 
+  // 1. Required fields
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    return res.status(400).json({ error: 'Name is required.', field: 'name' });
+  }
+  if (!roll_number || typeof roll_number !== 'string' || !roll_number.trim()) {
+    return res.status(400).json({ error: 'Roll Number is required.', field: 'roll_number' });
+  }
+  if (!department || typeof department !== 'string' || !department.trim()) {
+    return res.status(400).json({ error: 'Department is required.', field: 'department' });
+  }
+
+  // 2. Email validation
+  if (!isValidEmail(email)) {
+    return res.status(400).json({ error: 'Enter a valid email address.', field: 'email' });
+  }
+
+  // 3. Mobile number validation (mandatory valid Indian 10-digit number)
+  const phoneResult = validateIndianMobile(mobile_number || req.body.phone);
+  if (!phoneResult.isValid) {
+    return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.', field: 'mobile_number' });
+  }
+
+  // 4. Password validation (minimum 8 characters, reject 0-7, never trim)
+  if (!isValidPassword(password)) {
+    return res.status(400).json({ error: 'Password must contain at least 8 characters.', field: 'password' });
+  }
+
+  const normalizedRoll = roll_number.trim().toUpperCase();
+  const normalizedEmail = email.trim().toLowerCase();
+  const canonicalPhone = phoneResult.national;
+
   try {
-    const existingRoll = await Student.findOne({ roll_number });
+    const existingRoll = await Student.findOne({ roll_number: normalizedRoll });
     if (existingRoll) {
       return res.status(400).json({ error: 'Roll Number already exists' });
     }
 
-    const existingEmail = await Student.findOne({ email });
+    const existingEmail = await Student.findOne({ email: normalizedEmail });
     if (existingEmail) {
       return res.status(400).json({ error: 'Email already registered' });
     }
@@ -30,14 +70,15 @@ const studentRegister = async (req, res) => {
     const passwordHash = await bcrypt.hash(password, salt);
 
     const student = await Student.create({
-      name,
-      roll_number,
-      department,
-      hostel_block: hostel_block || 'A',
-      room_number: room_number || '101',
-      phone: mobile_number || '',
-      email,
+      name: name.trim(),
+      roll_number: normalizedRoll,
+      department: department.trim(),
+      hostel_block: hostel_block ? hostel_block.trim() : 'A',
+      room_number: room_number ? room_number.trim() : '101',
+      phone: canonicalPhone,
+      email: normalizedEmail,
       password: passwordHash,
+      role: 'student',
       status: 'active'
     });
 
@@ -56,19 +97,89 @@ const studentRegister = async (req, res) => {
 // Register Supervisor
 const supervisorRegister = async (req, res) => {
   console.log("Supervisor Registration Request Received");
-  const { name, employee_id, department, mobile_number, email, password } = req.body;
+  const { name, employee_id, roll_number, department, mobile_number, email, password, role } = req.body;
 
-  if (!name || !employee_id || !email || !password) {
-    return res.status(400).json({ error: 'Required fields are missing.' });
+  // Role safety: Reject any attempt to self-assign admin
+  const normalizedRole = typeof role === 'string' ? role.trim().toLowerCase() : 'supervisor';
+  if (normalizedRole === 'admin') {
+    return res.status(403).json({ error: 'Direct Admin registration is prohibited.', field: 'role' });
+  }
+  if (normalizedRole !== 'supervisor') {
+    return res.status(400).json({ error: 'Invalid role for Supervisor registration.', field: 'role' });
   }
 
+  // Authorization check: Supervisor creation requires verified admin provisioning or admin authorization key
+  let isAuthorized = false;
+
+  const reqHeaders = req.headers || {};
+
+  // Option A: Authenticated Admin via Bearer JWT
+  const authHeader = reqHeaders['authorization'];
+  const bearerToken = authHeader && authHeader.split(' ')[1];
+  if (bearerToken) {
+    try {
+      const decoded = jwt.verify(bearerToken, getJwtSecret(), { algorithms: ['HS256'] });
+      if (decoded && (decoded.role === 'admin' || decoded.role === 'manager')) {
+        isAuthorized = true;
+      }
+    } catch (e) {
+      // Token invalid or expired
+    }
+  }
+
+  // Option B: Pre-shared admin secret in header or payload
+  const adminKey = reqHeaders['x-admin-key'] || reqHeaders['x-admin-secret'];
+  const authCode = req.body.authorization_code || req.body.admin_code || req.body.admin_secret || req.body.invitation_code;
+  const expectedSecret = getAdminSecret();
+
+  if (expectedSecret && (adminKey === expectedSecret || authCode === expectedSecret)) {
+    isAuthorized = true;
+  }
+
+  if (!isAuthorized) {
+    return res.status(403).json({
+      error: 'Supervisor registration requires authorized admin provisioning or a valid authorization code.',
+      code: 'UNAUTHORIZED_SUPERVISOR_PROVISIONING'
+    });
+  }
+
+  const supervisorId = employee_id || roll_number;
+
+  // 1. Required fields
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    return res.status(400).json({ error: 'Name is required.', field: 'name' });
+  }
+  if (!supervisorId || typeof supervisorId !== 'string' || !supervisorId.trim()) {
+    return res.status(400).json({ error: 'Employee ID is required.', field: 'employee_id' });
+  }
+
+  // 2. Email validation
+  if (!isValidEmail(email)) {
+    return res.status(400).json({ error: 'Enter a valid email address.', field: 'email' });
+  }
+
+  // 3. Mobile number validation (mandatory valid Indian 10-digit number)
+  const phoneResult = validateIndianMobile(mobile_number || req.body.phone);
+  if (!phoneResult.isValid) {
+    return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.', field: 'mobile_number' });
+  }
+
+  // 4. Password validation (minimum 8 characters, reject 0-7, never trim)
+  if (!isValidPassword(password)) {
+    return res.status(400).json({ error: 'Password must contain at least 8 characters.', field: 'password' });
+  }
+
+  const normalizedId = supervisorId.trim();
+  const normalizedEmail = email.trim().toLowerCase();
+  const canonicalPhone = phoneResult.national;
+
   try {
-    const existingId = await Supervisor.findOne({ supervisor_id: employee_id });
+    const existingId = await Supervisor.findOne({ supervisor_id: normalizedId });
     if (existingId) {
       return res.status(400).json({ error: 'Employee ID already exists' });
     }
 
-    const existingEmail = await Supervisor.findOne({ email });
+    const existingEmail = await Supervisor.findOne({ email: normalizedEmail });
     if (existingEmail) {
       return res.status(400).json({ error: 'Email already registered' });
     }
@@ -77,12 +188,12 @@ const supervisorRegister = async (req, res) => {
     const passwordHash = await bcrypt.hash(password, salt);
 
     const supervisor = await Supervisor.create({
-      name,
-      supervisor_id: employee_id,
-      phone: mobile_number || '',
-      email,
+      name: name.trim(),
+      supervisor_id: normalizedId,
+      phone: canonicalPhone,
+      email: normalizedEmail,
       password: passwordHash,
-      role: req.body.role || 'supervisor'
+      role: 'supervisor'
     });
 
     res.status(201).json({ success: true, message: 'Supervisor registered successfully', supervisorId: supervisor._id });
@@ -99,17 +210,69 @@ const supervisorRegister = async (req, res) => {
 
 // Student Login
 const studentLogin = async (req, res) => {
-  const identifier = req.body.email || req.body.roll_number || req.body.username;
+  const rawId = req.body.email || req.body.roll_number || req.body.username || req.body.supervisor_id || req.body.employee_id;
   const password = req.body.password;
 
-  if (!identifier || !password) {
-    return res.status(400).json({ error: 'Email/Roll Number and password are required' });
+  if (!rawId || !password) {
+    return res.status(400).json({ error: "Email/Roll Number and password are required" });
   }
 
+  const cleanId = String(rawId).trim();
+  const upperId = cleanId.toUpperCase();
+  const lowerId = cleanId.toLowerCase();
+  const requestedRole = typeof req.body.role === "string" ? req.body.role.trim().toLowerCase() : null;
+
   try {
-    // 1. Check student collection first
+    // If client explicitly requested supervisor role, check supervisor collection first
+    if (requestedRole === "supervisor" || requestedRole === "admin") {
+      const supervisor = await Supervisor.findOne({
+        $or: [
+          { supervisor_id: { $in: [cleanId, upperId, lowerId] } },
+          { email: { $in: [cleanId, lowerId, upperId] } }
+        ]
+      });
+
+      if (supervisor) {
+        let isMatch = false;
+        try {
+          isMatch = await bcrypt.compare(password, supervisor.password);
+        } catch (e) {
+          isMatch = false;
+        }
+
+        if (!isMatch) {
+          return res.status(400).json({ error: "Invalid password" });
+        }
+
+        const supRole = supervisor.role || "supervisor";
+        const token = jwt.sign(
+          { studentId: supervisor._id, rollNumber: supervisor.supervisor_id, role: supRole, name: supervisor.name },
+          getJwtSecret(),
+          { expiresIn: "365d" }
+        );
+
+        console.log("Login Successful (Supervisor via explicit role)");
+
+        return res.status(200).json({
+          token,
+          user: {
+            id: supervisor._id,
+            name: supervisor.name,
+            roll_number: supervisor.supervisor_id,
+            department: supervisor.department || "Administration",
+            email: supervisor.email,
+            role: supRole
+          }
+        });
+      }
+    }
+
+    // 1. Check student collection first (case-insensitive for roll_number and email)
     const student = await Student.findOne({
-      $or: [{ email: identifier }, { roll_number: identifier }]
+      $or: [
+        { email: { $in: [cleanId, lowerId, upperId] } },
+        { roll_number: { $in: [cleanId, upperId, lowerId] } }
+      ]
     });
 
     if (student) {
@@ -121,13 +284,13 @@ const studentLogin = async (req, res) => {
       }
 
       if (!isMatch) {
-        return res.status(400).json({ error: 'Invalid password' });
+        return res.status(400).json({ error: "Invalid password" });
       }
 
       const token = jwt.sign(
-        { studentId: student._id, rollNumber: student.roll_number, role: 'student', name: student.name },
-        JWT_SECRET,
-        { expiresIn: '7d' }
+        { studentId: student._id, rollNumber: student.roll_number, role: "student", name: student.name },
+        getJwtSecret(),
+        { expiresIn: "7d" }
       );
 
       console.log("Login Successful (Student)");
@@ -140,14 +303,17 @@ const studentLogin = async (req, res) => {
           roll_number: student.roll_number,
           department: student.department,
           email: student.email,
-          role: 'student'
+          role: "student"
         }
       });
     }
 
     // 2. Fallback check supervisor collection if student not found
     const supervisor = await Supervisor.findOne({
-      $or: [{ supervisor_id: identifier }, { email: identifier }]
+      $or: [
+        { supervisor_id: { $in: [cleanId, upperId, lowerId] } },
+        { email: { $in: [cleanId, lowerId, upperId] } }
+      ]
     });
 
     if (supervisor) {
@@ -157,51 +323,60 @@ const studentLogin = async (req, res) => {
       } catch (e) {
         isMatch = false;
       }
-      if (isMatch) {
-        const supRole = supervisor.role || 'supervisor';
-        const token = jwt.sign(
-          { studentId: supervisor._id, rollNumber: supervisor.supervisor_id, role: supRole, name: supervisor.name },
-          JWT_SECRET,
-          { expiresIn: '365d' }
-        );
-        console.log("Login Successful (Supervisor)");
-        return res.status(200).json({
-          token,
-          user: {
-            id: supervisor._id,
-            name: supervisor.name,
-            roll_number: supervisor.supervisor_id,
-            department: 'Administration',
-            email: supervisor.email,
-            role: supRole
-          }
-        });
+      if (!isMatch) {
+        return res.status(400).json({ error: "Invalid password" });
       }
+
+      const supRole = supervisor.role || "supervisor";
+      const token = jwt.sign(
+        { studentId: supervisor._id, rollNumber: supervisor.supervisor_id, role: supRole, name: supervisor.name },
+        getJwtSecret(),
+        { expiresIn: "365d" }
+      );
+      console.log("Login Successful (Supervisor)");
+      return res.status(200).json({
+        token,
+        user: {
+          id: supervisor._id,
+          name: supervisor.name,
+          roll_number: supervisor.supervisor_id,
+          department: supervisor.department || "Administration",
+          email: supervisor.email,
+          role: supRole
+        }
+      });
     }
 
-    return res.status(400).json({ error: 'Invalid email or password' });
+    return res.status(400).json({ error: "Invalid email or password" });
   } catch (error) {
     console.error("Mongo Error Details:", error);
-    res.status(500).json({ error: 'Database connection failed' });
+    res.status(500).json({ error: "Database connection failed" });
   }
 };
 
 // Supervisor Login
 const supervisorLogin = async (req, res) => {
-  const username = req.body.username || req.body.roll_number || req.body.employee_id || req.body.email || req.body.supervisor_id;
+  const rawUser = req.body.username || req.body.roll_number || req.body.employee_id || req.body.email || req.body.supervisor_id;
   const password = req.body.password;
 
-  if (!username || !password) {
-    return res.status(400).json({ error: 'Username/Email and password are required' });
+  if (!rawUser || !password) {
+    return res.status(400).json({ error: "Username/Email and password are required" });
   }
+
+  const cleanUser = String(rawUser).trim();
+  const upperUser = cleanUser.toUpperCase();
+  const lowerUser = cleanUser.toLowerCase();
 
   try {
     const supervisor = await Supervisor.findOne({
-      $or: [{ supervisor_id: username }, { email: username }]
+      $or: [
+        { supervisor_id: { $in: [cleanUser, upperUser, lowerUser] } },
+        { email: { $in: [cleanUser, lowerUser, upperUser] } }
+      ]
     });
 
     if (!supervisor) {
-      return res.status(400).json({ error: 'Invalid username/email or password' });
+      return res.status(400).json({ error: "Invalid username/email or password" });
     }
 
     let isMatch = false;
@@ -212,16 +387,17 @@ const supervisorLogin = async (req, res) => {
     }
 
     if (!isMatch) {
-      return res.status(400).json({ error: 'Invalid password' });
+      return res.status(400).json({ error: "Invalid password" });
     }
 
+    const supRole = supervisor.role || "supervisor";
     const token = jwt.sign(
-      { studentId: supervisor._id, rollNumber: supervisor.supervisor_id, role: 'admin', name: supervisor.name },
-      JWT_SECRET,
-      { expiresIn: '365d' }
+      { studentId: supervisor._id, rollNumber: supervisor.supervisor_id, role: supRole, name: supervisor.name },
+      getJwtSecret(),
+      { expiresIn: "365d" }
     );
 
-    console.log("Login Successful");
+    console.log("Login Successful (Supervisor Endpoint)");
 
     res.status(200).json({
       token,
@@ -229,14 +405,14 @@ const supervisorLogin = async (req, res) => {
         id: supervisor._id,
         name: supervisor.name,
         roll_number: supervisor.supervisor_id,
-        department: 'Administration',
+        department: supervisor.department || "Administration",
         email: supervisor.email,
-        role: 'admin'
+        role: supRole
       }
     });
   } catch (error) {
     console.error("Mongo Error Details:", error);
-    res.status(500).json({ error: 'Database connection failed' });
+    res.status(500).json({ error: "Database connection failed" });
   }
 };
 
@@ -299,8 +475,8 @@ const changePassword = async (req, res) => {
     return res.status(400).json({ error: 'Current password and new password are required.' });
   }
 
-  if (new_password.length < 6) {
-    return res.status(400).json({ error: 'New password must be at least 6 characters long.' });
+  if (!isValidPassword(new_password)) {
+    return res.status(400).json({ error: 'New password must contain at least 8 characters.' });
   }
 
   if (confirm_password && new_password !== confirm_password) {
@@ -318,6 +494,14 @@ const changePassword = async (req, res) => {
       } else {
         user = await Supervisor.findById(userId);
       }
+      if (user && identifier) {
+        const bodyId = String(identifier).trim().toLowerCase();
+        const userRoll = (user.roll_number || user.supervisor_id || '').toLowerCase();
+        const userEmail = (user.email || '').toLowerCase();
+        if (bodyId !== userRoll && bodyId !== userEmail) {
+          return res.status(403).json({ error: 'Cannot change password of another account.' });
+        }
+      }
     } else if (identifier) {
       // Unauthenticated change password with identifier + current password verification
       user = await Student.findOne({
@@ -330,6 +514,8 @@ const changePassword = async (req, res) => {
           $or: [{ email: identifier }, { supervisor_id: identifier }]
         });
       }
+    } else {
+      return res.status(400).json({ error: 'Account identifier is required.' });
     }
 
     if (!user) {
@@ -365,105 +551,39 @@ const changePassword = async (req, res) => {
   }
 };
 
-// Forgot Password Request
+// Forgot Password Request - EMERGENCY SECURITY LOCKDOWN
 const forgotPassword = async (req, res) => {
-  const { identifier } = req.body;
-  if (!identifier) {
+  const { identifier } = req.body || {};
+  if (!identifier || typeof identifier !== 'string' || !identifier.trim()) {
     return res.status(400).json({ error: 'Roll number or Email is required.' });
   }
 
+  // Redact identifier to prevent log harvesting
+  const cleanId = identifier.trim();
+  const maskedId = cleanId.length > 4 ? `${cleanId.slice(0, 2)}***${cleanId.slice(-2)}` : '***';
+  console.log(`[AUTH-RECOVERY] Password recovery inquiry received for [${maskedId}]`);
+
   try {
-    const student = await Student.findOne({
-      $or: [{ email: identifier }, { roll_number: identifier }]
-    });
-
-    const user = student || await Supervisor.findOne({
-      $or: [{ email: identifier }, { supervisor_id: identifier }]
-    });
-
-    if (!user) {
-      return res.status(404).json({ error: 'No account found matching this identifier.' });
-    }
-
-    // Check device binding if device token is passed
-    const clientDeviceToken = req.headers['x-smartmess-device-token'] || req.body.device_token;
-    if (student && student.registered_device_token && clientDeviceToken && clientDeviceToken !== student.registered_device_token) {
-      return res.status(403).json({
-        error: 'Unregistered device. Please contact your Supervisor to reset device binding.',
-        code: 'DEVICE_UNREGISTERED'
-      });
-    }
-
-    // Issue short-lived password reset token (15 mins)
-    const resetToken = jwt.sign(
-      {
-        userId: user._id,
-        identifier: user.roll_number || user.supervisor_id,
-        purpose: 'password_reset'
-      },
-      JWT_SECRET,
-      { expiresIn: '15m' }
-    );
-
+    // EMERGENCY SHUTDOWN OF AUTOMATED UNVERIFIED TOKEN ISSUANCE:
+    // Prevents user enumeration by returning identical generic message.
+    // Never returns reset tokens to unauthenticated callers.
     res.status(200).json({
       success: true,
-      message: 'Reset authorization granted.',
-      reset_token: resetToken
+      message: 'If an account matches this identifier, password recovery must be processed directly through your Mess Supervisor or Campus Administration.'
     });
   } catch (error) {
     console.error('Forgot password error:', error);
-    res.status(500).json({ error: 'Database error processing password recovery.' });
+    res.status(500).json({ error: 'Service error processing recovery request.' });
   }
 };
 
-// Reset Password with Token
+// Reset Password with Token - EMERGENCY SECURITY LOCKDOWN
 const resetPassword = async (req, res) => {
-  const { reset_token, new_password, confirm_password } = req.body;
-
-  if (!reset_token || !new_password) {
-    return res.status(400).json({ error: 'Reset token and new password are required.' });
-  }
-
-  if (new_password.length < 6) {
-    return res.status(400).json({ error: 'New password must be at least 6 characters long.' });
-  }
-
-  if (confirm_password && new_password !== confirm_password) {
-    return res.status(400).json({ error: 'New password and confirmation do not match.' });
-  }
-
-  try {
-    const decoded = jwt.verify(reset_token, JWT_SECRET);
-    if (!decoded || decoded.purpose !== 'password_reset') {
-      return res.status(400).json({ error: 'Invalid or expired password reset token.' });
-    }
-
-    let user = await Student.findById(decoded.userId);
-    if (!user) {
-      user = await Supervisor.findById(decoded.userId);
-    }
-
-    if (!user) {
-      return res.status(404).json({ error: 'User account not found.' });
-    }
-
-    const salt = await bcrypt.genSalt(10);
-    const passwordHash = await bcrypt.hash(new_password, salt);
-
-    user.password = passwordHash;
-    await user.save();
-
-    res.status(200).json({
-      success: true,
-      message: 'Password reset successfully. You may now log in with your new password.'
-    });
-  } catch (error) {
-    if (error.name === 'TokenExpiredError') {
-      return res.status(400).json({ error: 'Password reset session expired. Please try again.' });
-    }
-    console.error('Reset password error:', error);
-    res.status(500).json({ error: 'Database error resetting password.' });
-  }
+  // EMERGENCY SHUTDOWN OF UNVERIFIED REDEMPTION:
+  // Prevents both newly issued and any previously issued reset tokens from being redeemed.
+  return res.status(403).json({
+    error: 'Automated password reset is disabled for security. Please contact your Mess Supervisor or Campus Administration to reset your password.'
+  });
 };
 
 module.exports = {
