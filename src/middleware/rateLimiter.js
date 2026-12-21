@@ -25,8 +25,9 @@ const rateLimiter = (limit = 100, windowMs = 15 * 60 * 1000, customKeyGenerator 
     let key;
     if (customKeyGenerator && typeof customKeyGenerator === 'function') {
       key = customKeyGenerator(req);
-    } else if (req.userId || req.userRoll) {
-      key = `user:${req.userId || req.userRoll}`;
+    } else if (req.userId || req.userRoll || (req.user && (req.user.id || req.user.rollNumber || req.user.roll_number))) {
+      const userKey = req.userId || req.userRoll || req.user.id || req.user.rollNumber || req.user.roll_number;
+      key = `user:${userKey}`;
     } else {
       const ip = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown-ip';
       key = `ip:${ip}`;

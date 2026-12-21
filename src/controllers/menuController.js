@@ -1,4 +1,5 @@
 const Menu = require('../models/Menu');
+const readCache = require('../utils/readCache');
 const { getIndiaDateString, getIndiaTomorrowDateString } = require('../utils/dateUtils');
 
 const DEFAULT_MENU_ITEMS = {
@@ -23,16 +24,17 @@ let cachedTodayMenuTime = 0;
 function invalidateMenuCache() {
   cachedTodayMenuDoc = null;
   cachedTodayMenuTime = 0;
+  readCache.invalidatePrefix('menu:');
 }
 
 // GET /api/menu/today
 const getTodayMenu = async (req, res) => {
   try {
     const todayStr = getTodayStr();
-    const now = Date.now();
-
-    if (cachedTodayMenuDoc && cachedTodayMenuDoc.date === todayStr && (now - cachedTodayMenuTime < 10000)) {
-      return res.status(200).json({ success: true, menu: cachedTodayMenuDoc });
+    const cacheKey = `menu:today:${todayStr}`;
+    const cached = readCache.get(cacheKey);
+    if (cached) {
+      return res.status(200).json({ success: true, menu: cached });
     }
 
     let menuDoc = await Menu.findOne({ date: todayStr }).lean();
@@ -57,6 +59,7 @@ const getTodayMenu = async (req, res) => {
     if (menuDoc) {
       cachedTodayMenuDoc = menuDoc;
       cachedTodayMenuTime = Date.now();
+      readCache.set(cacheKey, menuDoc, 20000);
     }
 
     res.status(200).json({ success: true, menu: menuDoc });

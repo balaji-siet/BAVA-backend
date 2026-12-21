@@ -236,12 +236,25 @@ const saveReservations = async (req, res) => {
       }
     }
 
-    // Atomic findOneAndUpdate with upsert
-    const reservationDoc = await Reservation.findOneAndUpdate(
-      { roll_number: rollNumber, reservation_date: date },
-      { $set: updateFields },
-      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
-    );
+    // Atomic findOneAndUpdate with upsert (retry once on transient E11000 race)
+    let reservationDoc;
+    try {
+      reservationDoc = await Reservation.findOneAndUpdate(
+        { roll_number: rollNumber, reservation_date: date },
+        { $set: updateFields },
+        { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
+      );
+    } catch (upsertErr) {
+      if (upsertErr && upsertErr.code === 11000) {
+        reservationDoc = await Reservation.findOneAndUpdate(
+          { roll_number: rollNumber, reservation_date: date },
+          { $set: updateFields },
+          { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
+        );
+      } else {
+        throw upsertErr;
+      }
+    }
     mutationCommitted = true;
 
     invalidateSettingsCache();

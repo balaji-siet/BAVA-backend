@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 
 const { getMongoError } = require('../config/mongodb');
 const { getIndiaDateString, getIndiaTimeString } = require('../utils/dateUtils');
+const readCache = require('../utils/readCache');
 const { dispatchSMS, normalizeIndianPhoneNumber, formatDateDisplay } = require('../services/smsService');
 
 const Student = require('../models/Student');
@@ -118,13 +119,14 @@ const supervisorRegisterValidation = [
 ];
 
 // --- AUTHENTICATION MODULE ---
-router.post('/student/register', rateLimiter(10, 15 * 60 * 1000), studentRegisterValidation, authController.studentRegister);
-router.post('/student/login', rateLimiter(15, 15 * 60 * 1000), authController.studentLogin);
-router.post('/supervisor/register', rateLimiter(10, 15 * 60 * 1000), supervisorRegisterValidation, authController.supervisorRegister);
-router.post('/supervisor/login', rateLimiter(15, 15 * 60 * 1000), authController.supervisorLogin);
+// Hostel-safe ceilings so 800+ students sharing one NAT Wi-Fi IP do not hit 429
+router.post('/student/register', rateLimiter(1000, 15 * 60 * 1000), studentRegisterValidation, authController.studentRegister);
+router.post('/student/login', rateLimiter(1000, 15 * 60 * 1000), authController.studentLogin);
+router.post('/supervisor/register', rateLimiter(1000, 15 * 60 * 1000), supervisorRegisterValidation, authController.supervisorRegister);
+router.post('/supervisor/login', rateLimiter(1000, 15 * 60 * 1000), authController.supervisorLogin);
 
 // Auth Aliases for client compatibility
-router.post('/register', rateLimiter(10, 15 * 60 * 1000), (req, res, next) => {
+router.post('/register', rateLimiter(1000, 15 * 60 * 1000), (req, res, next) => {
   const role = typeof req.body.role === 'string' ? req.body.role.trim().toLowerCase() : '';
 
   // 1. Explicitly reject any client attempting role escalation to admin
@@ -157,26 +159,26 @@ router.post('/register', rateLimiter(10, 15 * 60 * 1000), (req, res, next) => {
 
   return res.status(400).json({ error: 'Invalid registration request: Must specify valid role (student or supervisor).' });
 });
-router.post('/login', rateLimiter(15, 15 * 60 * 1000), authController.studentLogin);
+router.post('/login', rateLimiter(1000, 15 * 60 * 1000), authController.studentLogin);
 router.get('/me', verifyToken, authController.getMe);
 
 // --- PASSWORD MANAGEMENT MODULE ---
-router.post('/auth/change-password', rateLimiter(10, 15 * 60 * 1000), (req, res, next) => {
+router.post('/auth/change-password', rateLimiter(1000, 15 * 60 * 1000), (req, res, next) => {
   if (req.headers.authorization) {
     return verifyToken(req, res, () => authController.changePassword(req, res));
   }
   return authController.changePassword(req, res);
 });
-router.post('/change-password', rateLimiter(10, 15 * 60 * 1000), (req, res, next) => {
+router.post('/change-password', rateLimiter(1000, 15 * 60 * 1000), (req, res, next) => {
   if (req.headers.authorization) {
     return verifyToken(req, res, () => authController.changePassword(req, res));
   }
   return authController.changePassword(req, res);
 });
-router.post('/auth/forgot-password', rateLimiter(10, 15 * 60 * 1000), authController.forgotPassword);
-router.post('/forgot-password', rateLimiter(10, 15 * 60 * 1000), authController.forgotPassword);
-router.post('/auth/reset-password', rateLimiter(10, 15 * 60 * 1000), authController.resetPassword);
-router.post('/reset-password', rateLimiter(10, 15 * 60 * 1000), authController.resetPassword);
+router.post('/auth/forgot-password', rateLimiter(1000, 15 * 60 * 1000), authController.forgotPassword);
+router.post('/forgot-password', rateLimiter(1000, 15 * 60 * 1000), authController.forgotPassword);
+router.post('/auth/reset-password', rateLimiter(1000, 15 * 60 * 1000), authController.resetPassword);
+router.post('/reset-password', rateLimiter(1000, 15 * 60 * 1000), authController.resetPassword);
 
 router.get('/reservation-device/status', verifyToken, reservationDeviceController.getDeviceStatus);
 router.post('/reservation-device/enroll', verifyToken, reservationDeviceController.enrollDevice);
@@ -198,13 +200,19 @@ router.get('/reservations/counts', verifyToken, async (req, res) => {
   try {
     const rawDate = req.query.date;
     const date = (rawDate ? String(rawDate).trim() : null) || getIndiaDateString();
+    const cacheKey = `counts:${date}`;
+    const cached = readCache.get(cacheKey);
+    if (cached) {
+      return res.status(200).json(cached);
+    }
+
     const [breakfast, lunch, snacks, dinner] = await Promise.all([
       Reservation.countDocuments({ reservation_date: date, breakfast: true }),
       Reservation.countDocuments({ reservation_date: date, lunch: true }),
       Reservation.countDocuments({ reservation_date: date, snacks: true }),
       Reservation.countDocuments({ reservation_date: date, dinner: true })
     ]);
-    res.status(200).json({
+    const payload = {
       date,
       breakfast,
       lunch,
@@ -215,7 +223,9 @@ router.get('/reservations/counts', verifyToken, async (req, res) => {
       snacks_count: snacks,
       dinner_count: dinner,
       total: breakfast + lunch + snacks + dinner
-    });
+    };
+    readCache.set(cacheKey, payload, 15000);
+    res.status(200).json(payload);
   } catch (err) {
     console.error('[reservations/counts] error:', err);
     res.status(500).json({ error: 'Failed to fetch reservation counts' });
@@ -453,7 +463,7 @@ router.get('/diagnostics', async (req, res) => {
       totalReservations: reservationsCount,
       totalAttendance: attendanceCount,
       mongoStats: dbStats,
-      maxPoolSizeConfig: parseInt(process.env.MONGO_MAX_POOL_SIZE || '50', 10),
+      maxPoolSizeConfig: parseInt(process.env.MONGO_MAX_POOL_SIZE || '100', 10),
       workerCountConfig: parseInt(process.env.WORKER_COUNT || '1', 10),
       responseTimeMs: duration,
       timestamp: new Date().toISOString()
@@ -467,6 +477,41 @@ router.get('/diagnostics', async (req, res) => {
       error: errorReason || err.message || 'Database connection error',
       timestamp: new Date().toISOString()
     });
+  }
+});
+
+// Public, cached app-version endpoint (Upgrade 5)
+router.get('/app-version', (req, res) => {
+  const cacheKey = 'app:version';
+  const cached = readCache.get(cacheKey);
+  if (cached) {
+    return res.status(200).json(cached);
+  }
+  const payload = {
+    latestVersion: process.env.APP_LATEST_VERSION || '9.0.0',
+    minVersion: process.env.APP_MIN_VERSION || '9.0.0',
+    apkUrl: process.env.APP_APK_URL || '',
+    releaseNotes: process.env.APP_RELEASE_NOTES || '',
+  };
+  readCache.set(cacheKey, payload, 30000);
+  return res.status(200).json(payload);
+});
+
+// Authenticated Expo push token registration (Upgrade 3)
+router.post('/notifications/push-token', verifyToken, async (req, res) => {
+  try {
+    const token = typeof req.body?.pushToken === 'string' ? req.body.pushToken.trim() : '';
+    if (!/^ExponentPushToken\[.+\]$/.test(token)) {
+      return res.status(400).json({ error: 'Valid ExponentPushToken[...] is required.' });
+    }
+    const rollNumber = req.userRoll || req.user?.rollNumber || req.user?.roll_number;
+    const userId = req.userId || req.user?.id;
+    const query = rollNumber ? { roll_number: rollNumber } : { _id: userId };
+    await Student.findOneAndUpdate(query, { $set: { pushToken: token } }, { new: true });
+    return res.status(200).json({ success: true, pushToken: token });
+  } catch (err) {
+    console.error('[push-token] error:', err.message);
+    return res.status(500).json({ error: 'Failed to save push token.' });
   }
 });
 

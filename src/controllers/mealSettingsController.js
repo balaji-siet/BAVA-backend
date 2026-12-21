@@ -1,6 +1,7 @@
 const MealSettings = require('../models/MealSettings');
 const Reservation = require('../models/Reservation');
 const SMSLog = require('../models/SMSLog');
+const readCache = require('../utils/readCache');
 const { sendCutoffSMS } = require('../services/smsService');
 const { getIndiaDateString, getIndiaTomorrowDateString } = require('../utils/dateUtils');
 const { getBusinessNow, getMealWindowSnapshot } = require('../utils/reservationWindow');
@@ -26,6 +27,8 @@ let cachedTodaySettingsTime = 0;
 function invalidateSettingsCache() {
   cachedTodaySettingsData = null;
   cachedTodaySettingsTime = 0;
+  readCache.invalidatePrefix('schedule:');
+  readCache.invalidatePrefix('counts:');
 }
 
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -45,13 +48,14 @@ function validateMealWindow(meal, window) {
 const getTodaySettings = async (req, res) => {
   try {
     const todayStr = getTodayDateString();
-    const now = Date.now();
+    const cacheKey = `schedule:today:${todayStr}`;
+    const cached = readCache.get(cacheKey);
 
-    if (cachedTodaySettingsData && cachedTodaySettingsData.date === todayStr && (now - cachedTodaySettingsTime < 2000)) {
+    if (cached) {
       return res.status(200).json({
-        settings: cachedTodaySettingsData.settings,
-        reservationCounts: cachedTodaySettingsData.reservationCounts,
-        windowDetails: cachedTodaySettingsData.windowDetails,
+        settings: cached.settings,
+        reservationCounts: cached.reservationCounts,
+        windowDetails: cached.windowDetails,
         currentTime: new Date().toLocaleTimeString('en-US', { hour12: false })
       });
     }
@@ -75,8 +79,10 @@ const getTodaySettings = async (req, res) => {
 
     const windowDetails = getMealWindowSnapshot(settings, todayStr, getBusinessNow());
 
-    cachedTodaySettingsData = { date: todayStr, settings, reservationCounts: counts, windowDetails };
+    const payload = { date: todayStr, settings, reservationCounts: counts, windowDetails };
+    cachedTodaySettingsData = payload;
     cachedTodaySettingsTime = Date.now();
+    readCache.set(cacheKey, payload, 20000);
 
     res.status(200).json({
       settings,

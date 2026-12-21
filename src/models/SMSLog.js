@@ -13,4 +13,6 @@ const SMSLogSchema = new mongoose.Schema({
   error_details: { type: String, default: '' }
 }, { timestamps: true });
 
+SMSLogSchema.index({ createdAt: 1 }, { expireAfterSeconds: 30 * 24 * 60 * 60 });
+
 module.exports = mongoose.model('SMSLog', SMSLogSchema);

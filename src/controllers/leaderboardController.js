@@ -1,12 +1,20 @@
 const Student = require('../models/Student');
+const readCache = require('../utils/readCache');
 
 // Get top students sorted by points
 const getLeaderboard = async (req, res) => {
   try {
+    const cacheKey = 'leaderboard:top10';
+    const cached = readCache.get(cacheKey);
+    if (cached) {
+      return res.status(200).json(cached);
+    }
+
     const students = await Student.find()
       .select('name roll_number department hostel_block points')
       .sort({ points: -1 })
-      .limit(10);
+      .limit(10)
+      .lean();
 
     const formatted = students.map(s => ({
       name: s.name,
@@ -16,6 +24,7 @@ const getLeaderboard = async (req, res) => {
       points: s.points || 0
     }));
 
+    readCache.set(cacheKey, formatted, 20000);
     res.status(200).json(formatted);
   } catch (error) {
     console.error('Fetch leaderboard error:', error);
@@ -42,6 +51,7 @@ const awardPoints = async (req, res) => {
       { $inc: { points: pointsVal } },
       { new: true }
     );
+    readCache.invalidatePrefix('leaderboard:');
 
     if (!student) {
       return res.status(404).json({ error: 'Student with given roll number not found' });
