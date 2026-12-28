@@ -57,6 +57,7 @@ const io = new Server(server, {
 });
 
 app.set('io', io);
+global.__smartMessIo = io;
 
 const PORT = process.env.PORT || 5000;
 

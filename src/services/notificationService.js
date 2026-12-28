@@ -3,6 +3,7 @@ const Reservation = require('../models/Reservation');
 const MealSettings = require('../models/MealSettings');
 const PushToken = require('../models/PushToken');
 const Supervisor = require('../models/Supervisor');
+const Student = require('../models/Student');
 const NotificationDispatchLog = require('../models/NotificationDispatchLog');
 const { getIndiaDateString, getIndiaTomorrowDateString } = require('../utils/dateUtils');
 const { sendTransactionalEmail } = require('./emailOtpService');
@@ -208,6 +209,9 @@ async function checkScheduledCutoffs() {
       if (diffMinutes >= 28 && diffMinutes <= 32) {
         await dispatchDemandNotification(m, targetDate, '30MIN').catch(e => {
           console.error(`[PushService] Error in 30MIN dispatch for ${m}:`, e);
+        });
+        await dispatchStudentMealReminders(m, targetDate, windowCfg.close_time).catch(e => {
+          console.error('[StudentReminder] Error in dispatch:', m, e.message);
         });
       }
 
@@ -421,7 +425,77 @@ async function dispatchCutoffSummaryAlerts(mealType, targetDate, closeTime = '')
     if (res && res.sent) emailSent += 1;
   }
 
+  // 2.5. Real-Time In-App Socket.IO Alert strictly to authenticated 'supervisors' room
+  try {
+    const io = global.__smartMessIo;
+    if (io && typeof io.to === 'function') {
+      io.to('supervisors').emit('supervisor:cutoff_summary', {
+        id: `${targetDate}:${normalizedMeal}:cutoff_summary`,
+        mealType: normalizedMeal,
+        targetDate,
+        cutoffTime: closeTime || '',
+        reservedCount: count,
+        createdAt: new Date().toISOString()
+      });
+    }
+  } catch (sockErr) {
+    console.warn('[CutoffSummary] Socket emit failed:', sockErr.message);
+  }
+
   return { aborted: false, meal: normalizedMeal, targetDate, count, pushSent, emailSent };
+}
+
+/**
+ * Free (₹0) Student Meal-Reservation Reminder Notifications (30 min before cutoff).
+ * Skips students who already reserved that meal. Idempotent via NotificationDispatchLog.
+ */
+async function dispatchStudentMealReminders(mealType, targetDate, closeTime = '') {
+  const normalizedMeal = String(mealType || '').toLowerCase().trim();
+  if (!['breakfast', 'lunch', 'snacks', 'dinner'].includes(normalizedMeal)) {
+    throw new Error(`Invalid meal type: ${mealType}`);
+  }
+
+  const [students, reservedDocs] = await Promise.all([
+    Student.find({ status: 'active', pushToken: { $ne: null } }).select('_id roll_number pushToken').lean(),
+    Reservation.find({ reservation_date: targetDate, [normalizedMeal]: true }).select('roll_number student_id').lean()
+  ]);
+
+  const reservedRolls = new Set(
+    reservedDocs.map(r => String(r.roll_number || '').trim().toUpperCase()).filter(Boolean)
+  );
+  const reservedIds = new Set(
+    reservedDocs.map(r => String(r.student_id || '')).filter(Boolean)
+  );
+
+  const mealLabel = normalizedMeal.charAt(0).toUpperCase() + normalizedMeal.slice(1);
+  const messages = [];
+  for (const stu of students) {
+    if (!stu.pushToken || !/^ExponentPushToken\[.+\]$/.test(stu.pushToken)) continue;
+    const roll = String(stu.roll_number || '').trim().toUpperCase();
+    if (reservedRolls.has(roll) || reservedIds.has(String(stu._id))) continue;
+
+    const eventKey = `${targetDate}:${normalizedMeal}:student_reminder:${stu._id}`;
+    const claimed = await claimDispatchLog(eventKey, {
+      meal: normalizedMeal,
+      targetDate,
+      triggerKind: 'STUDENT_REMINDER',
+      count: 1
+    });
+    if (!claimed) continue;
+
+    messages.push({
+      to: stu.pushToken,
+      sound: 'default',
+      title: `SMART MESS · ${mealLabel} Reminder`,
+      body: `Reserve ${mealLabel} for ${targetDate} before ${closeTime || 'cutoff'} IST.`,
+      data: { meal: normalizedMeal, targetDate, type: 'student_reminder' }
+    });
+  }
+
+  if (messages.length > 0) {
+    await sendExpoPushNotifications(messages);
+  }
+  return { meal: normalizedMeal, targetDate, sent: messages.length };
 }
 
 module.exports = {
@@ -430,6 +504,7 @@ module.exports = {
   dispatchDemandNotification,
   dispatchComplaintNotification,
   dispatchCutoffSummaryAlerts,
+  dispatchStudentMealReminders,
   checkScheduledCutoffs,
   sendMealReport,
   initializeSchedules,

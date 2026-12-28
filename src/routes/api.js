@@ -536,6 +536,23 @@ router.get('/app-version', (req, res) => {
   return res.status(200).json(payload);
 });
 
+// Supervisor-only persisted cutoff-summary notification feed
+router.get('/notifications/supervisor-feed', verifyAdmin, async (req, res) => {
+  try {
+    const NotificationDispatchLog = require('../models/NotificationDispatchLog');
+    const items = await NotificationDispatchLog.find({
+      triggerKind: { $in: ['CUTOFF_SUMMARY_PUSH', 'CUTOFF_SUMMARY_EMAIL', 'FINAL'] }
+    })
+      .sort({ createdAt: -1 })
+      .limit(30)
+      .lean();
+    return res.status(200).json({ items });
+  } catch (err) {
+    console.error('[supervisor-feed] error:', err.message);
+    return res.status(500).json({ error: 'Failed to load supervisor notification feed.' });
+  }
+});
+
 // Authenticated Expo push token registration (Upgrade 3)
 router.post('/notifications/push-token', verifyToken, async (req, res) => {
   try {
