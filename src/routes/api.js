@@ -446,9 +446,8 @@ router.post('/debug/trigger-notification', verifyAdmin, async (req, res) => {
   }
 });
 
-router.get('/diagnostics', async (req, res) => {
+router.get('/diagnostics', verifyAdmin, async (req, res) => {
   const startTime = Date.now();
-  const errorReason = getMongoError();
   try {
     const [studentsCount, supervisorsCount, reservationsCount, attendanceCount] = await Promise.all([
       Student.estimatedDocumentCount(),
@@ -459,18 +458,19 @@ router.get('/diagnostics', async (req, res) => {
     
     const { getMongoStats } = require('../config/mongodb');
     const dbStats = await getMongoStats();
+    const serverStatusAvailable = Boolean(dbStats && !dbStats.error);
+    const isConnected = mongoose.connection.readyState === 1;
 
     const duration = Date.now() - startTime;
     return res.status(200).json({
       status: 'online',
-      databaseStatus: 'connected',
-      connectionStatus: mongoose.connection.readyState === 1 ? 'Connected' : 'Disconnected',
-      errorReason: errorReason || null,
+      databaseStatus: isConnected ? 'connected' : 'disconnected',
+      connectionStatus: isConnected ? 'Connected' : 'Disconnected',
+      serverStatusAvailable,
       totalStudents: studentsCount,
       totalSupervisors: supervisorsCount,
       totalReservations: reservationsCount,
       totalAttendance: attendanceCount,
-      mongoStats: dbStats,
       maxPoolSizeConfig: parseInt(process.env.MONGO_MAX_POOL_SIZE || '40', 10),
       workerCountConfig: parseInt(process.env.WORKER_COUNT || '1', 10),
       responseTimeMs: duration,
@@ -482,7 +482,7 @@ router.get('/diagnostics', async (req, res) => {
       status: 'online',
       databaseName: 'MongoDB Atlas',
       connectionStatus: 'Error',
-      error: errorReason || err.message || 'Database connection error',
+      error: 'Database diagnostics unavailable.',
       timestamp: new Date().toISOString()
     });
   }

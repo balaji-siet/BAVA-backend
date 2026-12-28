@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const jwt = require('jsonwebtoken');
 const { sanitizeCsvCell } = require('../controllers/nfcController');
-const { verifyToken, getJwtSecret } = require('../middleware/auth');
+const { verifyToken, verifyAdmin, getJwtSecret } = require('../middleware/auth');
 
 let passed = 0;
 function check(name, cond, detail = '') {
@@ -79,6 +79,36 @@ function check(name, cond, detail = '') {
   check('M-4.1 NFC emits to supervisors room', nfcSrc.includes("io.to('supervisors').emit('nfc:attendance_update'"));
   check('M-4.2 server.js joins verified supervisors to room', serverSrc.includes("socket.join('supervisors')"));
   check('L-3.1 Diagnostics pool fallback aligned to 40', apiSrc.includes("process.env.MONGO_MAX_POOL_SIZE || '40'"));
+
+  // /api/diagnostics gated behind verifyAdmin (401 unauth, 403 student, 200 supervisor) & /api/health public
+  check('DIAG.1 /api/diagnostics uses verifyAdmin', apiSrc.includes("router.get('/diagnostics', verifyAdmin,"));
+  check('DIAG.2 /api/diagnostics hides raw mongoStats errors', apiSrc.includes('serverStatusAvailable'));
+  const diagApp = express();
+  diagApp.get('/health', (req, res) => res.status(200).json({ status: 'healthy', database: 'connected' }));
+  diagApp.get('/diagnostics', verifyAdmin, (req, res) => res.status(200).json({ status: 'online', serverStatusAvailable: false }));
+  const diagSrv = await new Promise((resolve) => {
+    const s = diagApp.listen(0, () => resolve(s));
+  });
+  try {
+    const dPort = diagSrv.address().port;
+    const dReq = (p, headers = {}) => new Promise((resolve, reject) => {
+      http.get({ hostname: '127.0.0.1', port: dPort, path: p, headers }, (r) => {
+        let b = ''; r.on('data', (c) => b += c); r.on('end', () => resolve({ status: r.statusCode, body: b }));
+      }).on('error', reject);
+    });
+    const h200 = await dReq('/health');
+    check('DIAG.3 /api/health remains 200 public', h200.status === 200, `got ${h200.status}`);
+    const d401 = await dReq('/diagnostics');
+    check('DIAG.4 /api/diagnostics returns 401 unauthenticated', d401.status === 401, `got ${d401.status}`);
+    const stuTok = jwt.sign({ studentId: 's1', rollNumber: '25CY001', role: 'student', tv: 0 }, getJwtSecret(), { expiresIn: '1h' });
+    const d403 = await dReq('/diagnostics', { Authorization: `Bearer ${stuTok}` });
+    check('DIAG.5 /api/diagnostics returns 403 for student JWT', d403.status === 403, `got ${d403.status}`);
+    const supTok = jwt.sign({ studentId: 'a1', rollNumber: 'SUP1', role: 'supervisor', tv: 0 }, getJwtSecret(), { expiresIn: '1h' });
+    const d200 = await dReq('/diagnostics', { Authorization: `Bearer ${supTok}` });
+    check('DIAG.6 /api/diagnostics returns 200 for supervisor JWT', d200.status === 200, `got ${d200.status}`);
+  } finally {
+    await new Promise((resolve) => diagSrv.close(resolve));
+  }
 
   console.log('============================================================');
   console.log(`WAVE 1 SECURITY HARDENING: ${passed} PASSED`);
