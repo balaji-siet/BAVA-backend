@@ -1,25 +1,68 @@
+const crypto = require('crypto');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const Student = require('../models/Student');
 const Supervisor = require('../models/Supervisor');
 const { isValidEmail, isValidPassword, validateIndianMobile } = require('../utils/validationUtils');
+const rateLimiter = require('../middleware/rateLimiter');
 require('dotenv').config();
 
 const { getJwtSecret, getAdminSecret } = require('../middleware/auth');
 
+function timingSafeCompare(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function checkSupervisorInviteCode(candidate) {
+  const expected = process.env.SUPERVISOR_INVITE_CODE;
+  if (!expected || !String(expected).trim()) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Supervisor registration passcode is not configured on the server.'
+    };
+  }
+  if (typeof candidate !== 'string' || !candidate) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Invalid supervisor registration passcode.'
+    };
+  }
+  if (!timingSafeCompare(candidate, String(expected))) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Invalid supervisor registration passcode.'
+    };
+  }
+  return { ok: true, status: 200 };
+}
+
+// POST /api/auth/verify-supervisor-code
+const verifySupervisorCode = async (req, res) => {
+  const candidate = req.body.passcode || req.body.code || req.body.invite_code || req.body.authorization_code;
+  const result = checkSupervisorInviteCode(candidate);
+  if (!result.ok) {
+    if (result.status === 403) {
+      rateLimiter.recordFailedPasscodeAttempt(req);
+    }
+    return res.status(result.status).json({ error: result.error });
+  }
+  rateLimiter.resetFailedPasscodeAttempts(req);
+  return res.status(200).json({ valid: true, message: 'Supervisor passcode verified.' });
+};
+
 // Register Student
 const studentRegister = async (req, res) => {
   console.log("Registration Request Received");
-  const { name, roll_number, department, hostel_block, room_number, mobile_number, email, password, role } = req.body;
+  const { name, roll_number, department, hostel_block, room_number, mobile_number, email, password } = req.body;
 
-  // Role safety: Reject any attempt to self-assign admin or invalid role
-  const normalizedRole = typeof role === 'string' ? role.trim().toLowerCase() : 'student';
-  if (normalizedRole === 'admin') {
-    return res.status(403).json({ error: 'Direct Admin registration is prohibited.', field: 'role' });
-  }
-  if (normalizedRole !== 'student') {
-    return res.status(400).json({ error: 'Invalid role for Student registration.', field: 'role' });
-  }
+  // Role safety: Public student registration ALWAYS forces role: 'student' and ignores any client-supplied role field.
   if (req.body.employee_id && !roll_number) {
     return res.status(400).json({ error: 'Student registration cannot contain employee_id.', field: 'employee_id' });
   }
@@ -127,20 +170,34 @@ const supervisorRegister = async (req, res) => {
     }
   }
 
-  // Option B: Pre-shared admin secret in header or payload
+  // Option B: Supervisor one-time registration passcode (SUPERVISOR_INVITE_CODE) or pre-shared admin secret
   const adminKey = reqHeaders['x-admin-key'] || reqHeaders['x-admin-secret'];
-  const authCode = req.body.authorization_code || req.body.admin_code || req.body.admin_secret || req.body.invitation_code;
-  const expectedSecret = getAdminSecret();
-
-  if (expectedSecret && (adminKey === expectedSecret || authCode === expectedSecret)) {
-    isAuthorized = true;
-  }
+  const inviteCode = req.body.passcode || req.body.invite_code || req.body.authorization_code || req.body.admin_code || req.body.admin_secret || req.body.invitation_code || reqHeaders['x-supervisor-invite-code'];
 
   if (!isAuthorized) {
-    return res.status(403).json({
-      error: 'Supervisor registration requires authorized admin provisioning or a valid authorization code.',
-      code: 'UNAUTHORIZED_SUPERVISOR_PROVISIONING'
-    });
+    const inviteCheck = checkSupervisorInviteCode(inviteCode);
+    if (inviteCheck.ok) {
+      isAuthorized = true;
+      rateLimiter.resetFailedPasscodeAttempts(req);
+    } else {
+      const expectedSecret = getAdminSecret();
+      if (expectedSecret && (timingSafeCompare(adminKey, expectedSecret) || timingSafeCompare(inviteCode, expectedSecret))) {
+        isAuthorized = true;
+        rateLimiter.resetFailedPasscodeAttempts(req);
+      } else {
+        if (inviteCheck.status === 503 && process.env.NODE_ENV === 'production') {
+          return res.status(503).json({
+            error: inviteCheck.error,
+            code: 'SUPERVISOR_INVITE_UNCONFIGURED'
+          });
+        }
+        rateLimiter.recordFailedPasscodeAttempt(req);
+        return res.status(403).json({
+          error: 'Supervisor registration requires authorized admin provisioning or a valid authorization code.',
+          code: 'UNAUTHORIZED_SUPERVISOR_PROVISIONING'
+        });
+      }
+    }
   }
 
   const supervisorId = employee_id || roll_number;
@@ -587,6 +644,7 @@ const resetPassword = async (req, res) => {
 };
 
 module.exports = {
+  verifySupervisorCode,
   studentRegister,
   supervisorRegister,
   studentLogin,

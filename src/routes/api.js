@@ -2,6 +2,9 @@ const express = require('express');
 const router = express.Router();
 const { body, validationResult } = require('express-validator');
 const mongoose = require('mongoose');
+const { sanitizeInput } = require('../middleware/sanitize');
+
+router.use(sanitizeInput);
 
 const { getMongoError } = require('../config/mongodb');
 const { getIndiaDateString, getIndiaTimeString } = require('../utils/dateUtils');
@@ -122,11 +125,13 @@ const supervisorRegisterValidation = [
 // Hostel-safe ceilings so 800+ students sharing one NAT Wi-Fi IP do not hit 429
 router.post('/student/register', rateLimiter(1000, 15 * 60 * 1000), studentRegisterValidation, authController.studentRegister);
 router.post('/student/login', rateLimiter(1000, 15 * 60 * 1000), authController.studentLogin);
-router.post('/supervisor/register', rateLimiter(1000, 15 * 60 * 1000), supervisorRegisterValidation, authController.supervisorRegister);
+router.post('/supervisor/register', rateLimiter.strictPasscodeRateLimiter, rateLimiter(1000, 15 * 60 * 1000), supervisorRegisterValidation, authController.supervisorRegister);
 router.post('/supervisor/login', rateLimiter(1000, 15 * 60 * 1000), authController.supervisorLogin);
+router.post('/auth/verify-supervisor-code', rateLimiter.strictPasscodeRateLimiter, authController.verifySupervisorCode);
+router.post('/verify-supervisor-code', rateLimiter.strictPasscodeRateLimiter, authController.verifySupervisorCode);
 
 // Auth Aliases for client compatibility
-router.post('/register', rateLimiter(1000, 15 * 60 * 1000), (req, res, next) => {
+const handleUnifiedRegister = (req, res, next) => {
   const role = typeof req.body.role === 'string' ? req.body.role.trim().toLowerCase() : '';
 
   // 1. Explicitly reject any client attempting role escalation to admin
@@ -158,7 +163,9 @@ router.post('/register', rateLimiter(1000, 15 * 60 * 1000), (req, res, next) => 
   }
 
   return res.status(400).json({ error: 'Invalid registration request: Must specify valid role (student or supervisor).' });
-});
+};
+router.post('/register', rateLimiter.strictPasscodeRateLimiter, rateLimiter(1000, 15 * 60 * 1000), handleUnifiedRegister);
+router.post('/auth/register', rateLimiter.strictPasscodeRateLimiter, rateLimiter(1000, 15 * 60 * 1000), handleUnifiedRegister);
 router.post('/login', rateLimiter(1000, 15 * 60 * 1000), authController.studentLogin);
 router.get('/me', verifyToken, authController.getMe);
 

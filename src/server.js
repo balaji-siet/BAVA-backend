@@ -101,9 +101,12 @@ const corsOptions = {
 
 const path = require('path');
 
+const { sanitizeInput } = require('./middleware/sanitize');
+
 app.use(cors(corsOptions));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
+app.use(sanitizeInput);
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
 const mongoose = require('mongoose');
@@ -151,6 +154,15 @@ app.get('/health', (req, res) => {
 
 // API Routes
 app.use('/api', apiRouter);
+
+// Global error handler: never leak stack traces in production
+app.use((err, req, res, next) => {
+  const status = err.status || err.statusCode || 500;
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(status).json({ error: status >= 500 ? 'Internal server error.' : (err.message || 'Request failed.') });
+  }
+  return res.status(status).json({ error: err.message || 'Internal server error.', stack: err.stack });
+});
 
 // Global Error Handler
 app.use((err, req, res, next) => {

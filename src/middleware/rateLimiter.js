@@ -76,4 +76,55 @@ const rateLimiter = (limit = 100, windowMs = 15 * 60 * 1000, customKeyGenerator 
   };
 };
 
+const failedPasscodeMap = new Map();
+const PASSCODE_WINDOW_MS = 15 * 60 * 1000;
+const PASSCODE_MAX_FAILURES = 5;
+
+function getClientIpKey(req) {
+  const ip = req.ip || req.headers['x-forwarded-for'] || (req.socket && req.socket.remoteAddress) || 'unknown-ip';
+  return `passcode-ip:${String(ip).split(',')[0].trim()}`;
+}
+
+function getRecentFailures(key) {
+  const now = Date.now();
+  const timestamps = (failedPasscodeMap.get(key) || []).filter(ts => now - ts < PASSCODE_WINDOW_MS);
+  if (timestamps.length === 0) {
+    failedPasscodeMap.delete(key);
+  } else {
+    failedPasscodeMap.set(key, timestamps);
+  }
+  return timestamps;
+}
+
+function recordFailedPasscodeAttempt(req) {
+  const key = getClientIpKey(req);
+  const timestamps = getRecentFailures(key);
+  timestamps.push(Date.now());
+  failedPasscodeMap.set(key, timestamps);
+  return timestamps.length;
+}
+
+function resetFailedPasscodeAttempts(req) {
+  failedPasscodeMap.delete(getClientIpKey(req));
+}
+
+function strictPasscodeRateLimiter(req, res, next) {
+  const key = getClientIpKey(req);
+  const failures = getRecentFailures(key);
+  if (failures.length >= PASSCODE_MAX_FAILURES) {
+    const oldest = failures[0];
+    const retryAfterSeconds = Math.max(1, Math.ceil((PASSCODE_WINDOW_MS - (Date.now() - oldest)) / 1000));
+    res.setHeader('Retry-After', retryAfterSeconds);
+    return res.status(429).json({
+      error: 'Too many failed passcode attempts. Please try again later.',
+      retryAfter: retryAfterSeconds
+    });
+  }
+  next();
+}
+
+rateLimiter.strictPasscodeRateLimiter = strictPasscodeRateLimiter;
+rateLimiter.recordFailedPasscodeAttempt = recordFailedPasscodeAttempt;
+rateLimiter.resetFailedPasscodeAttempts = resetFailedPasscodeAttempts;
+
 module.exports = rateLimiter;
