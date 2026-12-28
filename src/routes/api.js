@@ -489,6 +489,11 @@ router.get('/diagnostics', verifyAdmin, async (req, res) => {
 
     const duration = Date.now() - startTime;
     const emailStatus = getEmailProviderStatus();
+    const { getActiveSupervisorSmsRecipients } = require('../services/notificationService');
+    const smsRecipients = await getActiveSupervisorSmsRecipients().catch(() => []);
+    const supervisorSmsConfigured = Boolean(
+      process.env.FAST2SMS_API_KEY || process.env.TWILIO_ACCOUNT_SID || process.env.MSG91_AUTH_KEY
+    );
     return res.status(200).json({
       status: 'online',
       databaseStatus: isConnected ? 'connected' : 'disconnected',
@@ -497,7 +502,8 @@ router.get('/diagnostics', verifyAdmin, async (req, res) => {
       emailProviderConfigured: emailStatus.emailProviderConfigured,
       emailProvider: emailStatus.emailProvider,
       cutoffEmailConfigured: emailStatus.emailProviderConfigured,
-      cutoffSmsDisabled: true,
+      supervisorSmsRecipientCount: smsRecipients.length,
+      supervisorSmsConfigured,
       totalStudents: studentsCount,
       totalSupervisors: supervisorsCount,
       totalReservations: reservationsCount,

@@ -7,6 +7,7 @@ const Student = require('../models/Student');
 const NotificationDispatchLog = require('../models/NotificationDispatchLog');
 const { getIndiaDateString, getIndiaTomorrowDateString } = require('../utils/dateUtils');
 const { sendTransactionalEmail } = require('./emailOtpService');
+const { sendCutoffSMS } = require('./smsService');
 require('dotenv').config();
 
 function getSimulatedDateStr(offsetDays = 0) {
@@ -425,6 +426,34 @@ async function dispatchCutoffSummaryAlerts(mealType, targetDate, closeTime = '')
     if (res && res.sent) emailSent += 1;
   }
 
+  // 2.2. Auto-SMS to all active registered supervisor phone numbers (fail-closed if SMS keys unset)
+  let smsSent = 0;
+  const smsRecipients = await getActiveSupervisorSmsRecipients();
+  for (const sup of smsRecipients) {
+    const eventKey = `${targetDate}:${normalizedMeal}:cutoff_summary:sms:${sup._id || sup.phone}`;
+    const claimed = await claimDispatchLog(eventKey, {
+      meal: normalizedMeal,
+      targetDate,
+      triggerKind: 'CUTOFF_SUMMARY_SMS',
+      count
+    });
+    if (!claimed) continue;
+    try {
+      const smsRes = await sendCutoffSMS({
+        meal: normalizedMeal,
+        date: targetDate,
+        cutoff_time: closeTime || '',
+        count,
+        customPhoneNumber: sup.phone
+      });
+      if (Array.isArray(smsRes) && smsRes.some(r => r && r.success)) {
+        smsSent += 1;
+      }
+    } catch (smsErr) {
+      console.warn('[CutoffSummary] SMS dispatch skipped/failed:', smsErr.message);
+    }
+  }
+
   // 2.5. Real-Time In-App Socket.IO Alert strictly to authenticated 'supervisors' room
   try {
     const io = global.__smartMessIo;
@@ -498,8 +527,31 @@ async function dispatchStudentMealReminders(mealType, targetDate, closeTime = ''
   return { meal: normalizedMeal, targetDate, sent: messages.length };
 }
 
+async function getActiveSupervisorSmsRecipients() {
+  const maxRecipients = Math.max(1, Number(process.env.MAX_CUTOFF_SMS_RECIPIENTS) || 10);
+  const docs = await Supervisor.find({
+    status: { $ne: 'disabled' },
+    phone: { $exists: true, $ne: null, $ne: '' }
+  })
+    .select('_id name phone')
+    .lean();
+
+  const seen = new Set();
+  const out = [];
+  for (const doc of docs) {
+    const digits = String(doc.phone || '').replace(/\D/g, '').replace(/^91(?=[6-9]\d{9}$)/, '');
+    if (!/^[6-9]\d{9}$/.test(digits)) continue;
+    if (seen.has(digits)) continue;
+    seen.add(digits);
+    out.push({ _id: String(doc._id || digits), name: doc.name || 'Supervisor', phone: digits });
+    if (out.length >= maxRecipients) break;
+  }
+  return out;
+}
+
 module.exports = {
   getAuthoritativeDemandCount,
+  getActiveSupervisorSmsRecipients,
   sendExpoPushNotifications,
   dispatchDemandNotification,
   dispatchComplaintNotification,
