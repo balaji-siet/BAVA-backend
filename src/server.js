@@ -35,12 +35,15 @@ const apiRouter = require('./routes/api');
 const notificationService = require('./services/notificationService');
 
 const app = express();
+// Trust Render's single reverse proxy so req.ip reflects real client IP for rate limiting
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 const allowedOrigins = process.env.ALLOWED_ORIGINS 
   ? process.env.ALLOWED_ORIGINS.split(',') 
   : ['http://localhost:8081', 'https://bava-smart-mess.vercel.app', 'http://localhost:19006'];
 
 const io = new Server(server, {
+  maxHttpBufferSize: 64 * 1024,
   cors: {
     origin: (origin, callback) => {
       if (!origin || (origin && origin.match(/^https?:\/\/(?:localhost|127\.0\.0\.1)(:\d+)?$/)) || allowedOrigins.includes(origin) || process.env.NODE_ENV !== 'production') {

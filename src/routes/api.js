@@ -325,7 +325,15 @@ router.post('/notifications/create', verifyAdmin, notificationController.createN
 router.get('/notifications', verifyToken, notificationController.getNotifications);
 router.post('/notifications/register-push-token', verifyToken, notificationController.registerPushToken);
 router.post('/notifications/unregister-push-token', verifyToken, notificationController.unregisterPushToken);
-router.post('/notifications/test-supervisor-demand', verifyAdmin, notificationController.triggerTestSupervisorDemand);
+router.post('/notifications/test-supervisor-demand', (req, res, next) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(403).json({
+      success: false,
+      error: 'Test notification endpoint is disabled in production environments.'
+    });
+  }
+  return next();
+}, verifyAdmin, notificationController.triggerTestSupervisorDemand);
 
 // --- MENU MANAGEMENT MODULE ---
 router.get('/menu/today', verifyToken, menuController.getTodayMenu);
@@ -351,8 +359,25 @@ router.post('/ratings', verifyToken, ratingsController.saveRating);
 router.get('/ratings/analytics', verifyAdmin, ratingsController.getRatingAnalytics);
 
 // --- DEBUG & TIME SIMULATION HELPERS ---
-router.get('/debug/time', verifyToken, reservationController.getDebugInfo);
-router.post('/debug/trigger-notification', verifyAdmin, async (req, res) => {
+router.get('/debug/time', (req, res, next) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(403).json({
+      success: false,
+      error: 'Debug time endpoint is disabled in production environments.'
+    });
+  }
+  return next();
+}, verifyToken, reservationController.getDebugInfo);
+router.post('/debug/trigger-notification', (req, res, next) => {
+  // Unconditionally block in production before any auth/DB lookup
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(403).json({
+      success: false,
+      error: 'Debug notification endpoint is disabled in production environments.'
+    });
+  }
+  return next();
+}, verifyAdmin, async (req, res) => {
   // 1. Unconditionally forbidden on Render production regardless of environment flags
   if (process.env.NODE_ENV === 'production') {
     return res.status(403).json({

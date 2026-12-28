@@ -36,24 +36,45 @@ const normalizeTokenRole = (role) => {
   return null;
 };
 
-async function isTokenVersionValid(decoded, role) {
-  // Only query DB when Mongoose has an active connection (preserves offline unit tests)
-  if (!decoded?.studentId || mongoose.connection.readyState !== 1) {
-    return true;
+async function checkTokenStatus(decoded, role) {
+  const uid = decoded?.studentId || decoded?.supervisorId;
+  // In production, fail closed with 503 when DB is disconnected so revoked/blocked tokens
+  // cannot bypass checks — without logging out active users via 401.
+  if (mongoose.connection.readyState !== 1) {
+    if (process.env.NODE_ENV === 'production') {
+      return { ok: false, status: 503, error: 'Service temporarily unavailable. Please retry.' };
+    }
+    return { ok: true };
   }
-  if (!mongoose.Types.ObjectId.isValid(decoded.studentId)) {
-    return true;
+  if (!uid || !mongoose.Types.ObjectId.isValid(uid)) {
+    if (process.env.NODE_ENV === 'production') {
+      return { ok: false, status: 401, error: 'Invalid token. Please login again.' };
+    }
+    return { ok: true };
   }
   try {
     const Model = role === 'student' ? Student : Supervisor;
-    const userDoc = await Model.findById(decoded.studentId).select('tokenVersion role').lean();
-    if (!userDoc) return false;
+    const userDoc = await Model.findById(uid).select('tokenVersion role status').lean();
+    if (!userDoc) {
+      return { ok: false, status: 401, error: 'Session revoked. Please login again.' };
+    }
+    if (userDoc.status && userDoc.status !== 'active') {
+      return { ok: false, status: 403, error: 'Account is inactive or suspended.' };
+    }
     const currentTv = typeof userDoc.tokenVersion === 'number' ? userDoc.tokenVersion : 0;
     const tokenTv = typeof decoded.tv === 'number' ? decoded.tv : 0;
-    return tokenTv === currentTv;
+    if (tokenTv !== currentTv) {
+      return { ok: false, status: 401, error: 'Session revoked. Please login again.' };
+    }
+    return { ok: true };
   } catch {
-    return false;
+    return { ok: false, status: 503, error: 'Service temporarily unavailable. Please retry.' };
   }
+}
+
+async function isTokenVersionValid(decoded, role) {
+  const result = await checkTokenStatus(decoded, role);
+  return Boolean(result && result.ok);
 }
 
 // Middleware to verify student JWT token
@@ -74,9 +95,9 @@ const verifyToken = async (req, res, next) => {
     if (!role) {
       return res.status(401).json({ error: 'Invalid token role. Please login again.' });
     }
-    const tvOk = await isTokenVersionValid(decoded, role);
-    if (!tvOk) {
-      return res.status(401).json({ error: 'Session revoked. Please login again.' });
+    const check = await checkTokenStatus(decoded, role);
+    if (!check.ok) {
+      return res.status(check.status || 401).json({ error: check.error || 'Session revoked. Please login again.' });
     }
     req.userId = decoded.studentId;
     req.userRoll = decoded.rollNumber;
@@ -118,9 +139,9 @@ const verifyAdmin = async (req, res, next) => {
     const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
     const normRole = normalizeTokenRole(decoded.role);
     if (normRole === 'admin' || normRole === 'supervisor' || normRole === 'manager') {
-      const tvOk = await isTokenVersionValid(decoded, normRole);
-      if (!tvOk) {
-        return res.status(401).json({ error: 'Session revoked. Please login again.' });
+      const check = await checkTokenStatus(decoded, normRole);
+      if (!check.ok) {
+        return res.status(check.status || 401).json({ error: check.error || 'Session revoked. Please login again.' });
       }
       req.userId = decoded.studentId || 0;
       req.userRoll = decoded.rollNumber || 'SUPERVISOR';
@@ -141,6 +162,7 @@ const verifyAdmin = async (req, res, next) => {
 module.exports = {
   verifyToken,
   verifyAdmin,
+  checkTokenStatus,
   isTokenVersionValid,
   getJwtSecret,
   getAdminSecret

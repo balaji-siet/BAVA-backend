@@ -1,0 +1,14 @@
+title = "SMART MESS gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore verified test fixtures and minified JS bundles"
+paths = [
+  '''node_modules/''',
+  '''android/app/src/main/assets/index\.android\.bundle$''',
+  '''src/tests/''',
+  '''scripts/security_hardening_http_test\.js$''',
+  '''test-api\.js$''',
+]
