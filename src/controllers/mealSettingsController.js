@@ -23,12 +23,29 @@ function getTomorrowDateString() {
 
 let cachedTodaySettingsData = null;
 let cachedTodaySettingsTime = 0;
+let settingsVersion = 1;
+
+function bumpSettingsVersion() {
+  settingsVersion += 1;
+  return settingsVersion;
+}
+
+function getSettingsVersion() {
+  return settingsVersion;
+}
 
 function invalidateSettingsCache() {
   cachedTodaySettingsData = null;
   cachedTodaySettingsTime = 0;
+  bumpSettingsVersion();
+  // Synchronously clear ALL related read caches so Supervisor edits propagate immediately.
   readCache.invalidatePrefix('schedule:');
   readCache.invalidatePrefix('counts:');
+  readCache.invalidatePrefix('menu:');
+  readCache.invalidatePrefix('dashboard:');
+  readCache.invalidatePrefix('reservations:');
+  readCache.invalidatePrefix('analytics:');
+  readCache.invalidatePrefix('leaderboard:');
 }
 
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -56,11 +73,17 @@ const getTodaySettings = async (req, res) => {
         settings: cached.settings,
         reservationCounts: cached.reservationCounts,
         windowDetails: cached.windowDetails,
+        version: cached.version || settingsVersion,
+        updatedAt: cached.settings?.updatedAt || new Date().toISOString(),
         currentTime: new Date().toLocaleTimeString('en-US', { hour12: false })
       });
     }
 
-    let settings = await MealSettings.findOne({ date: todayStr }).lean();
+    const [existingSettings, counts] = await Promise.all([
+      MealSettings.findOne({ date: todayStr }).lean(),
+      getReservationCountsForDate(todayStr),
+    ]);
+    let settings = existingSettings;
 
     if (!settings) {
       const newSettings = new MealSettings({
@@ -74,12 +97,11 @@ const getTodaySettings = async (req, res) => {
       settings = (await newSettings.save()).toObject();
     }
 
-    // Get live reservation counts for today via indexed countDocuments
-    const counts = await getReservationCountsForDate(todayStr);
-
     const windowDetails = getMealWindowSnapshot(settings, todayStr, getBusinessNow());
+    const version = settingsVersion;
+    const updatedAt = settings?.updatedAt ? new Date(settings.updatedAt).toISOString() : new Date().toISOString();
 
-    const payload = { date: todayStr, settings, reservationCounts: counts, windowDetails };
+    const payload = { date: todayStr, settings, reservationCounts: counts, windowDetails, version, updatedAt };
     cachedTodaySettingsData = payload;
     cachedTodaySettingsTime = Date.now();
     readCache.set(cacheKey, payload, 20000);
@@ -88,6 +110,8 @@ const getTodaySettings = async (req, res) => {
       settings,
       reservationCounts: counts,
       windowDetails,
+      version,
+      updatedAt,
       currentTime: new Date().toLocaleTimeString('en-US', { hour12: false })
     });
   } catch (err) {
@@ -100,7 +124,11 @@ const getTodaySettings = async (req, res) => {
 const getSettingsByDate = async (req, res) => {
   try {
     const dateStr = req.params.date || getTodayDateString();
-    let settings = await MealSettings.findOne({ date: dateStr }).lean();
+    const [existingSettings, counts] = await Promise.all([
+      MealSettings.findOne({ date: dateStr }).lean(),
+      getReservationCountsForDate(dateStr),
+    ]);
+    let settings = existingSettings;
 
     if (!settings) {
       const newSettings = new MealSettings({
@@ -114,13 +142,15 @@ const getSettingsByDate = async (req, res) => {
       settings = (await newSettings.save()).toObject();
     }
 
-    const counts = await getReservationCountsForDate(dateStr);
     const windowDetails = getMealWindowSnapshot(settings, dateStr, getBusinessNow());
+    const updatedAt = settings?.updatedAt ? new Date(settings.updatedAt).toISOString() : new Date().toISOString();
 
     res.status(200).json({
       settings,
       reservationCounts: counts,
-      windowDetails
+      windowDetails,
+      version: settingsVersion,
+      updatedAt
     });
   } catch (err) {
     console.error('Error fetching date settings:', err);
@@ -182,11 +212,13 @@ const saveSettings = async (req, res) => {
     await settingsDoc.save();
     invalidateSettingsCache();
 
-    console.log(`[MEAL SETTINGS] Updated for date: ${targetDate}`);
+    console.log(`[MEAL SETTINGS] Updated for date: ${targetDate} (v${settingsVersion})`);
 
     res.status(200).json({
       message: 'Meal reservation schedule saved successfully',
-      settings: settingsDoc
+      settings: settingsDoc,
+      version: settingsVersion,
+      updatedAt: settingsDoc.updatedAt ? new Date(settingsDoc.updatedAt).toISOString() : new Date().toISOString()
     });
   } catch (err) {
     console.error('Error saving meal settings:', err);
@@ -254,7 +286,9 @@ const copyTodayToTomorrow = async (req, res) => {
 
     res.status(200).json({
       message: "Copied today's schedule to tomorrow successfully",
-      settings: tomorrowDoc
+      settings: tomorrowDoc,
+      version: settingsVersion,
+      updatedAt: tomorrowDoc.updatedAt ? new Date(tomorrowDoc.updatedAt).toISOString() : new Date().toISOString()
     });
   } catch (err) {
     console.error('Error copying schedule to tomorrow:', err);
@@ -351,7 +385,7 @@ async function checkCutoffsAndSendSMS() {
 // GET /api/sms/logs
 const getSMSLogs = async (req, res) => {
   try {
-    const logs = await SMSLog.find().sort({ createdAt: -1 }).limit(50);
+    const logs = await SMSLog.find().sort({ createdAt: -1 }).limit(50).lean();
     res.status(200).json(logs);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch SMS logs' });
@@ -366,5 +400,6 @@ module.exports = {
   resetToDefault,
   checkCutoffsAndSendSMS,
   getSMSLogs,
-  invalidateSettingsCache
+  invalidateSettingsCache,
+  getSettingsVersion
 };

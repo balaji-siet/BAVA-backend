@@ -19,21 +19,23 @@ function timingSafeCompare(a, b) {
 
 function checkSupervisorInviteCode(candidate) {
   const expected = process.env.SUPERVISOR_INVITE_CODE;
-  if (!expected || !String(expected).trim()) {
+  const trimmedExpected = expected ? String(expected).trim() : '';
+  if (!trimmedExpected) {
     return {
       ok: false,
       status: 503,
       error: 'Supervisor registration passcode is not configured on the server.'
     };
   }
-  if (typeof candidate !== 'string' || !candidate) {
+  const trimmedCandidate = typeof candidate === 'string' ? candidate.trim() : '';
+  if (!trimmedCandidate) {
     return {
       ok: false,
       status: 403,
       error: 'Invalid supervisor registration passcode.'
     };
   }
-  if (!timingSafeCompare(candidate, String(expected))) {
+  if (!timingSafeCompare(trimmedCandidate, trimmedExpected)) {
     return {
       ok: false,
       status: 403,
@@ -45,7 +47,12 @@ function checkSupervisorInviteCode(candidate) {
 
 // POST /api/auth/verify-supervisor-code
 const verifySupervisorCode = async (req, res) => {
-  const candidate = req.body.passcode || req.body.code || req.body.invite_code || req.body.authorization_code;
+  const candidate =
+    req.body.passcode ||
+    req.body.code ||
+    req.body.inviteCode ||
+    req.body.invite_code ||
+    req.body.authorization_code;
   const result = checkSupervisorInviteCode(candidate);
   if (!result.ok) {
     if (result.status === 403) {

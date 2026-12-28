@@ -4,7 +4,7 @@ const Student = require("../models/Student");
 const IdempotencyKey = require("../models/IdempotencyKey");
 const { validateStudentDeviceBinding, validateStudentMealPasswordIfProvided } = require("./reservationDeviceController");
 const { getIndiaDateString, getIndiaTomorrowDateString } = require("../utils/dateUtils");
-const { invalidateSettingsCache } = require("./mealSettingsController");
+const { invalidateSettingsCache, getSettingsVersion } = require("./mealSettingsController");
 const { getBusinessNow, getMealWindowSnapshot, getReservationWindowStatus, MEALS, DATE_RE } = require("../utils/reservationWindow");
 
 // Helper to get time
@@ -551,12 +551,15 @@ const getReservationsByDate = async (req, res) => {
       dinner: windowDetails.dinner ? windowDetails.dinner.open : false
     };
 
+    const updatedAt = settings?.updatedAt ? new Date(settings.updatedAt).toISOString() : undefined;
     res.status(200).json({
       date,
       reservations,
       windows,
       windowDetails,
       settings,
+      settingsVersion: getSettingsVersion(),
+      updatedAt,
       hasReserved: Boolean(reservationDoc),
       serverTime: getCurrentTime().toISOString()
     });

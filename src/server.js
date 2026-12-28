@@ -63,6 +63,8 @@ const compression = require('compression');
 
 app.use(compression());
 app.use(helmet());
+// Disable Express ETags globally so Android OkHttp never reuses stale 304 responses on mutable API routes.
+app.set('etag', false);
 if (process.env.ENABLE_MORGAN === 'true') {
   app.use(morgan('dev'));
 }
@@ -152,7 +154,13 @@ app.get('/health', (req, res) => {
   }
 });
 
-// API Routes
+// API Routes — strictly disable client/proxy caching for dynamic mutable state
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  next();
+});
 app.use('/api', apiRouter);
 
 // Global error handler: never leak stack traces in production
