@@ -9,6 +9,12 @@ require('dotenv').config();
 
 const { getJwtSecret, getAdminSecret } = require('../middleware/auth');
 const { disconnectUserSockets } = require('../utils/socketUtils');
+const { sendEmailOtp } = require('../services/emailOtpService');
+
+function hashOtp(otp) {
+  const secret = process.env.JWT_SECRET || 'smart-mess-otp-fallback';
+  return crypto.createHmac('sha256', secret).update(String(otp).trim()).digest('hex');
+}
 
 function timingSafeCompare(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -618,39 +624,128 @@ const changePassword = async (req, res) => {
   }
 };
 
-// Forgot Password Request - EMERGENCY SECURITY LOCKDOWN
+// Forgot Password Request — Brevo/Resend Email-only 6-digit OTP (zero SMS)
 const forgotPassword = async (req, res) => {
   const { identifier } = req.body || {};
   if (!identifier || typeof identifier !== 'string' || !identifier.trim()) {
     return res.status(400).json({ error: 'Roll number or Email is required.' });
   }
 
-  // Redact identifier to prevent log harvesting
   const cleanId = identifier.trim();
+  const lowerId = cleanId.toLowerCase();
   const maskedId = cleanId.length > 4 ? `${cleanId.slice(0, 2)}***${cleanId.slice(-2)}` : '***';
   console.log(`[AUTH-RECOVERY] Password recovery inquiry received for [${maskedId}]`);
 
+  const genericResponse = {
+    success: true,
+    message: 'If an account matches this identifier, a 6-digit verification code has been sent to the registered email address.'
+  };
+
   try {
-    // EMERGENCY SHUTDOWN OF AUTOMATED UNVERIFIED TOKEN ISSUANCE:
-    // Prevents user enumeration by returning identical generic message.
-    // Never returns reset tokens to unauthenticated callers.
-    res.status(200).json({
-      success: true,
-      message: 'If an account matches this identifier, password recovery must be processed directly through your Mess Supervisor or Campus Administration.'
+    let user = await Student.findOne({
+      $or: [{ email: lowerId }, { roll_number: cleanId.toUpperCase() }],
+      status: 'active'
     });
+    if (!user) {
+      user = await Supervisor.findOne({
+        $or: [{ email: lowerId }, { supervisor_id: cleanId.toUpperCase() }]
+      });
+    }
+
+    if (!user || !user.email) {
+      return res.status(200).json(genericResponse);
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    user.resetOtpHash = hashOtp(otp);
+    user.resetOtpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    user.resetOtpAttempts = 0;
+    user.resetOtpUsed = false;
+    await user.save();
+
+    await sendEmailOtp({
+      toEmail: user.email,
+      otp,
+      rollNumber: user.roll_number || user.supervisor_id || user.name
+    });
+
+    return res.status(200).json(genericResponse);
   } catch (error) {
-    console.error('Forgot password error:', error);
-    res.status(500).json({ error: 'Service error processing recovery request.' });
+    console.error('Forgot password error:', error.message);
+    return res.status(500).json({ error: 'Service error processing recovery request.' });
   }
 };
 
-// Reset Password with Token - EMERGENCY SECURITY LOCKDOWN
+// Reset Password with 6-digit Email OTP — timingSafeEqual + 5-attempt lockout + tokenVersion bump
 const resetPassword = async (req, res) => {
-  // EMERGENCY SHUTDOWN OF UNVERIFIED REDEMPTION:
-  // Prevents both newly issued and any previously issued reset tokens from being redeemed.
-  return res.status(403).json({
-    error: 'Automated password reset is disabled for security. Please contact your Mess Supervisor or Campus Administration to reset your password.'
-  });
+  const { identifier, email, otp, newPassword } = req.body || {};
+  const rawId = typeof identifier === 'string' && identifier.trim()
+    ? identifier.trim()
+    : (typeof email === 'string' ? email.trim() : '');
+  const cleanOtp = typeof otp === 'string' || typeof otp === 'number' ? String(otp).trim() : '';
+
+  if (!rawId || !cleanOtp || !newPassword) {
+    return res.status(400).json({ error: 'Identifier, OTP, and newPassword are required.' });
+  }
+
+  if (!isValidPassword(newPassword)) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters and include letters and numbers.' });
+  }
+
+  try {
+    const lowerId = rawId.toLowerCase();
+    let user = await Student.findOne({
+      $or: [{ email: lowerId }, { roll_number: rawId.toUpperCase() }],
+      status: 'active'
+    });
+    if (!user) {
+      user = await Supervisor.findOne({
+        $or: [{ email: lowerId }, { supervisor_id: rawId.toUpperCase() }]
+      });
+    }
+
+    if (
+      !user ||
+      !user.resetOtpHash ||
+      user.resetOtpUsed ||
+      !user.resetOtpExpiresAt ||
+      user.resetOtpExpiresAt.getTime() < Date.now() ||
+      (user.resetOtpAttempts || 0) >= 5
+    ) {
+      return res.status(400).json({ error: 'Invalid or expired verification code.' });
+    }
+
+    const candidateHash = hashOtp(cleanOtp);
+    if (!timingSafeCompare(user.resetOtpHash, candidateHash)) {
+      const nextAttempts = (user.resetOtpAttempts || 0) + 1;
+      user.resetOtpAttempts = nextAttempts;
+      if (nextAttempts >= 5) {
+        user.resetOtpHash = null;
+        user.resetOtpExpiresAt = null;
+        user.resetOtpUsed = true;
+      }
+      await user.save();
+      return res.status(400).json({ error: 'Invalid or expired verification code.' });
+    }
+
+    user.password = await bcrypt.hash(newPassword, 10);
+    user.resetOtpUsed = true;
+    user.resetOtpHash = null;
+    user.resetOtpExpiresAt = null;
+    user.resetOtpAttempts = 0;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    await user.save();
+
+    disconnectUserSockets(req.app, user._id);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Password has been reset successfully. Please sign in with your new password.'
+    });
+  } catch (error) {
+    console.error('Reset password error:', error.message);
+    return res.status(500).json({ error: 'Service error resetting password.' });
+  }
 };
 
 // Authenticated Logout — increments tokenVersion to revoke the active JWT immediately

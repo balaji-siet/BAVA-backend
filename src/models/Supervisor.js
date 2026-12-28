@@ -28,7 +28,12 @@ const supervisorSchema = new mongoose.Schema({
   },
   password: { type: String, required: true },
   role: { type: String, default: 'supervisor' },
-  tokenVersion: { type: Number, default: 0 }
+  tokenVersion: { type: Number, default: 0 },
+  pushToken: { type: String, default: null },
+  resetOtpHash: { type: String, default: null },
+  resetOtpExpiresAt: { type: Date, default: null },
+  resetOtpAttempts: { type: Number, default: 0 },
+  resetOtpUsed: { type: Boolean, default: false }
 }, {
   timestamps: true
 });

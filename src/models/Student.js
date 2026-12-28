@@ -38,6 +38,10 @@ const studentSchema = new mongoose.Schema({
   reservationDeviceResetAt: { type: Date, default: null },
   points: { type: Number, default: 0 },
   pushToken: { type: String, default: null },
+  resetOtpHash: { type: String, default: null },
+  resetOtpExpiresAt: { type: Date, default: null },
+  resetOtpAttempts: { type: Number, default: 0 },
+  resetOtpUsed: { type: Boolean, default: false },
   role: { type: String, default: 'student', enum: ['student'] },
   status: { type: String, default: 'active' },
   tokenVersion: { type: Number, default: 0 }

@@ -2,8 +2,10 @@ const cron = require('node-cron');
 const Reservation = require('../models/Reservation');
 const MealSettings = require('../models/MealSettings');
 const PushToken = require('../models/PushToken');
+const Supervisor = require('../models/Supervisor');
 const NotificationDispatchLog = require('../models/NotificationDispatchLog');
 const { getIndiaDateString, getIndiaTomorrowDateString } = require('../utils/dateUtils');
+const { sendTransactionalEmail } = require('./emailOtpService');
 require('dotenv').config();
 
 function getSimulatedDateStr(offsetDays = 0) {
@@ -209,10 +211,13 @@ async function checkScheduledCutoffs() {
         });
       }
 
-      // At Cutoff: window is [0, 4] minutes after cutoff
-      if (diffMinutes <= 0 && diffMinutes >= -4) {
+      // At Cutoff: window is [0, 10] minutes after cutoff
+      if (diffMinutes <= 0 && diffMinutes >= -10) {
         await dispatchDemandNotification(m, targetDate, 'FINAL').catch(e => {
           console.error(`[PushService] Error in FINAL dispatch for ${m}:`, e);
+        });
+        await dispatchCutoffSummaryAlerts(m, targetDate, windowCfg.close_time).catch(e => {
+          console.error('[CutoffSummary] Error in dispatch:', m, e.message);
         });
       }
     }
@@ -311,11 +316,120 @@ function initializeSchedules() {
   console.log('[NotificationService] Dynamic cutoff scheduler active.');
 }
 
+async function claimDispatchLog(eventKey, meta) {
+  try {
+    const existing = await NotificationDispatchLog.findOne({ eventKey }).lean();
+    if (existing) return false;
+    await NotificationDispatchLog.create({
+      eventKey,
+      meal: meta.meal,
+      targetDate: meta.targetDate,
+      triggerKind: meta.triggerKind,
+      count: meta.count,
+      status: 'sent'
+    });
+    return true;
+  } catch (err) {
+    if (err && err.code === 11000) return false;
+    throw err;
+  }
+}
+
+/**
+ * Free (₹0) 4-Meal Cutoff Headcount Alerts via Expo Push + Brevo/Resend Email.
+ * Strictly zero calls to smsService.js. Preserves genuine 0; aborts on DB error.
+ */
+async function dispatchCutoffSummaryAlerts(mealType, targetDate, closeTime = '') {
+  const normalizedMeal = String(mealType || '').toLowerCase().trim();
+  if (!['breakfast', 'lunch', 'snacks', 'dinner'].includes(normalizedMeal)) {
+    throw new Error(`Invalid meal type: ${mealType}`);
+  }
+
+  let count;
+  try {
+    count = await getAuthoritativeDemandCount(normalizedMeal, targetDate);
+  } catch (dbErr) {
+    console.error('[CutoffSummary] Aborting alert due to DB error:', normalizedMeal, targetDate, dbErr.message);
+    return { aborted: true, error: 'DB_ERROR' };
+  }
+
+  const mealLabel = normalizedMeal.charAt(0).toUpperCase() + normalizedMeal.slice(1);
+  const title = `SMART MESS: ${mealLabel} Cutoff (${targetDate})`;
+  const body = `${mealLabel} reservation cutoff${closeTime ? ` (${closeTime} IST)` : ''} closed. Confirmed headcount: ${count} student(s).`;
+  const htmlContent = `<p><strong>SMART MESS</strong> — <strong>${mealLabel}</strong> reservation cutoff${closeTime ? ` (${closeTime} IST)` : ''} has closed for <strong>${targetDate}</strong>.</p><p>Confirmed headcount: <strong>${count}</strong> student(s).</p>`;
+
+  let pushSent = 0;
+  let emailSent = 0;
+
+  // 1. Expo Push to active supervisors with valid pushToken
+  const supervisors = await Supervisor.find({ pushToken: { $ne: null } }).select('_id email pushToken').lean();
+  const pushMessages = [];
+  for (const sup of supervisors) {
+    if (!sup.pushToken || !/^ExponentPushToken\[.+\]$/.test(sup.pushToken)) continue;
+    const recipientKey = String(sup._id || sup.pushToken);
+    const eventKey = `${targetDate}:${normalizedMeal}:cutoff_summary:push:${recipientKey}`;
+    const claimed = await claimDispatchLog(eventKey, {
+      meal: normalizedMeal,
+      targetDate,
+      triggerKind: 'CUTOFF_SUMMARY_PUSH',
+      count
+    });
+    if (claimed) {
+      pushMessages.push({
+        to: sup.pushToken,
+        sound: 'default',
+        title,
+        body,
+        data: { meal: normalizedMeal, targetDate, count, type: 'cutoff_summary' }
+      });
+    }
+  }
+  if (pushMessages.length > 0) {
+    await sendExpoPushNotifications(pushMessages);
+    pushSent = pushMessages.length;
+  }
+
+  // 2. Brevo/Resend Email to SUPERVISOR_ALERT_EMAILS or active supervisors (capped)
+  const maxRecipients = Math.max(1, parseInt(process.env.MAX_CUTOFF_EMAIL_RECIPIENTS || '10', 10) || 10);
+  const envEmails = (process.env.SUPERVISOR_ALERT_EMAILS || '')
+    .split(',')
+    .map(e => e.trim().toLowerCase())
+    .filter(Boolean);
+
+  let emailRecipients = envEmails;
+  if (emailRecipients.length === 0) {
+    const supDocs = await Supervisor.find({ email: { $ne: null } }).select('email').lean();
+    emailRecipients = supDocs.map(s => String(s.email || '').trim().toLowerCase()).filter(Boolean);
+  }
+  emailRecipients = Array.from(new Set(emailRecipients)).slice(0, maxRecipients);
+
+  for (const recipientEmail of emailRecipients) {
+    const eventKey = `${targetDate}:${normalizedMeal}:cutoff_summary:email:${recipientEmail}`;
+    const claimed = await claimDispatchLog(eventKey, {
+      meal: normalizedMeal,
+      targetDate,
+      triggerKind: 'CUTOFF_SUMMARY_EMAIL',
+      count
+    });
+    if (!claimed) continue;
+    const res = await sendTransactionalEmail({
+      toEmail: recipientEmail,
+      subject: title,
+      textContent: body,
+      htmlContent
+    });
+    if (res && res.sent) emailSent += 1;
+  }
+
+  return { aborted: false, meal: normalizedMeal, targetDate, count, pushSent, emailSent };
+}
+
 module.exports = {
   getAuthoritativeDemandCount,
   sendExpoPushNotifications,
   dispatchDemandNotification,
   dispatchComplaintNotification,
+  dispatchCutoffSummaryAlerts,
   checkScheduledCutoffs,
   sendMealReport,
   initializeSchedules,

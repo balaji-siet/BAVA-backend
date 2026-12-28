@@ -10,6 +10,7 @@ const { getMongoError } = require('../config/mongodb');
 const { getIndiaDateString, getIndiaTimeString } = require('../utils/dateUtils');
 const readCache = require('../utils/readCache');
 const { dispatchSMS, normalizeIndianPhoneNumber, formatDateDisplay } = require('../services/smsService');
+const { getEmailProviderStatus } = require('../services/emailOtpService');
 
 const Student = require('../models/Student');
 const Supervisor = require('../models/Supervisor');
@@ -487,11 +488,16 @@ router.get('/diagnostics', verifyAdmin, async (req, res) => {
     const isConnected = mongoose.connection.readyState === 1;
 
     const duration = Date.now() - startTime;
+    const emailStatus = getEmailProviderStatus();
     return res.status(200).json({
       status: 'online',
       databaseStatus: isConnected ? 'connected' : 'disconnected',
       connectionStatus: isConnected ? 'Connected' : 'Disconnected',
       serverStatusAvailable,
+      emailProviderConfigured: emailStatus.emailProviderConfigured,
+      emailProvider: emailStatus.emailProvider,
+      cutoffEmailConfigured: emailStatus.emailProviderConfigured,
+      cutoffSmsDisabled: true,
       totalStudents: studentsCount,
       totalSupervisors: supervisorsCount,
       totalReservations: reservationsCount,
@@ -539,8 +545,13 @@ router.post('/notifications/push-token', verifyToken, async (req, res) => {
     }
     const rollNumber = req.userRoll || req.user?.rollNumber || req.user?.roll_number;
     const userId = req.userId || req.user?.id;
-    const query = rollNumber ? { roll_number: rollNumber } : { _id: userId };
-    await Student.findOneAndUpdate(query, { $set: { pushToken: token } }, { new: true });
+    const role = String(req.userRole || req.user?.role || '').toLowerCase().trim();
+    if (role === 'supervisor') {
+      await Supervisor.findOneAndUpdate({ _id: userId }, { $set: { pushToken: token } }, { new: true });
+    } else {
+      const query = rollNumber ? { roll_number: rollNumber } : { _id: userId };
+      await Student.findOneAndUpdate(query, { $set: { pushToken: token } }, { new: true });
+    }
     return res.status(200).json({ success: true, pushToken: token });
   } catch (err) {
     console.error('[push-token] error:', err.message);
