@@ -209,6 +209,7 @@ if (process.env.NODE_ENV === 'production' || process.env.RENDER) {
 
 const jwt = require('jsonwebtoken');
 const { getJwtSecret, isTokenVersionValid } = require('./middleware/auth');
+const { disconnectUserSockets } = require('./utils/socketUtils');
 
 io.use(async (socket, next) => {
   try {
@@ -220,9 +221,15 @@ io.use(async (socket, next) => {
       const decoded = jwt.verify(rawToken, getJwtSecret(), { algorithms: ['HS256'] });
       const role = typeof decoded.role === 'string' ? decoded.role.toLowerCase().trim() : '';
       const tvOk = await isTokenVersionValid(decoded, role);
-      if (tvOk && (role === 'supervisor' || role === 'admin' || role === 'manager')) {
-        socket.data.isSupervisor = true;
-        socket.data.role = role;
+      if (tvOk) {
+        const uid = decoded.studentId || decoded.supervisorId || decoded.id;
+        if (uid) {
+          socket.data.userId = String(uid);
+        }
+        if (role === 'supervisor' || role === 'admin' || role === 'manager') {
+          socket.data.isSupervisor = true;
+          socket.data.role = role;
+        }
       }
     }
   } catch {
@@ -232,6 +239,9 @@ io.use(async (socket, next) => {
 });
 
 io.on('connection', (socket) => {
+  if (socket.data && socket.data.userId) {
+    socket.join(`user:${socket.data.userId}`);
+  }
   if (socket.data && socket.data.isSupervisor) {
     socket.join('supervisors');
   }
@@ -240,6 +250,8 @@ io.on('connection', (socket) => {
     console.log(`WebSocket client disconnected: ${socket.id}`);
   });
 });
+
+app.set('disconnectUserSockets', disconnectUserSockets);
 
 // Safe process-level crash & unhandled rejection guards (zero secret logging)
 process.on('unhandledRejection', (reason) => {

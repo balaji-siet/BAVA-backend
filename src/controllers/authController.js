@@ -8,6 +8,7 @@ const rateLimiter = require('../middleware/rateLimiter');
 require('dotenv').config();
 
 const { getJwtSecret, getAdminSecret } = require('../middleware/auth');
+const { disconnectUserSockets } = require('../utils/socketUtils');
 
 function timingSafeCompare(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -603,6 +604,7 @@ const changePassword = async (req, res) => {
     user.password = passwordHash;
     user.tokenVersion = (typeof user.tokenVersion === 'number' ? user.tokenVersion : 0) + 1;
     await user.save();
+    disconnectUserSockets(req.app, user._id);
 
     console.log(`Password changed successfully for ${isStudent ? 'student' : 'supervisor'}: ${user.email || user.roll_number}`);
 
@@ -658,8 +660,10 @@ const logoutUser = async (req, res) => {
     const userId = req.userId;
     if (userId && role === 'student') {
       await Student.findByIdAndUpdate(userId, { $inc: { tokenVersion: 1 } });
+      disconnectUserSockets(req.app, userId);
     } else if (userId && (role === 'supervisor' || role === 'admin' || role === 'manager')) {
       await Supervisor.findByIdAndUpdate(userId, { $inc: { tokenVersion: 1 } });
+      disconnectUserSockets(req.app, userId);
     }
     return res.status(200).json({ success: true, message: 'Logged out successfully.' });
   } catch (error) {
