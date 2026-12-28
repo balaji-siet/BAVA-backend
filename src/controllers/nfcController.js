@@ -104,7 +104,7 @@ const scanNfc = async (req, res) => {
 
     const io = req.app.get('io');
     if (io) {
-      io.emit('nfc:attendance_update', {
+      io.to('supervisors').emit('nfc:attendance_update', {
         student_name: student.name,
         roll_number: student.roll_number,
         department: student.department,
@@ -286,22 +286,26 @@ const getNonAttendingStudents = async (req, res) => {
   const mealType = req.query.meal_type || 'lunch';
 
   try {
-    const reservations = await Reservation.find({ reservation_date: date, [mealType]: true });
-    const attended = await Attendance.find({ attendance_date: date, meal_type: mealType });
+    const [reservations, attended] = await Promise.all([
+      Reservation.find({ reservation_date: date, [mealType]: true }).select('roll_number').lean(),
+      Attendance.find({ attendance_date: date, meal_type: mealType }).select('roll_number').lean(),
+    ]);
     const attendedRolls = new Set(attended.map(a => a.roll_number));
+    const missingRolls = reservations.filter(r => !attendedRolls.has(r.roll_number)).map(r => r.roll_number);
+    const students = missingRolls.length > 0
+      ? await Student.find({ roll_number: { $in: missingRolls } }).select('name roll_number department hostel_block').lean()
+      : [];
+    const studentMap = new Map(students.map(s => [s.roll_number, s]));
 
-    const nonAttending = [];
-    for (const r of reservations) {
-      if (!attendedRolls.has(r.roll_number)) {
-        const std = await Student.findOne({ roll_number: r.roll_number });
-        nonAttending.push({
-          student_name: std ? std.name : 'Student',
-          roll_number: r.roll_number,
-          department: std ? std.department : 'N/A',
-          hostel_block: std ? std.hostel_block : 'A'
-        });
-      }
-    }
+    const nonAttending = missingRolls.map(roll => {
+      const std = studentMap.get(roll);
+      return {
+        student_name: std ? std.name : 'Student',
+        roll_number: roll,
+        department: std ? std.department : 'N/A',
+        hostel_block: std ? std.hostel_block : 'A'
+      };
+    });
 
     res.status(200).json(nonAttending);
   } catch (error) {

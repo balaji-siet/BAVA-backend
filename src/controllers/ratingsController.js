@@ -136,7 +136,7 @@ const getTodayRatings = async (req, res) => {
       }
 
       // Strictly query authenticated student's ratings; never fall back to all records
-      const ratings = await Feedback.find({ $or: orConditions });
+      const ratings = await Feedback.find({ $or: orConditions }).select('meal_type rating comments').lean();
 
       const formatted = ratings.map(r => ({
         meal_type: r.meal_type,
@@ -148,7 +148,7 @@ const getTodayRatings = async (req, res) => {
     } else if (userRole === 'supervisor' || userRole === 'admin' || userRole === 'manager') {
       if ((req.query && req.query.roll_number)) {
         const targetRoll = String((req.query && req.query.roll_number)).trim().toUpperCase();
-        const ratings = await Feedback.find({ roll_number: targetRoll, date: today });
+        const ratings = await Feedback.find({ roll_number: targetRoll, date: today }).select('meal_type rating comments student_name roll_number').lean();
         const formatted = ratings.map(r => ({
           meal_type: r.meal_type,
           rating: r.rating,
@@ -183,7 +183,9 @@ const getRatingAnalytics = async (req, res) => {
 
     const comments = await Feedback.find({ comments: { $ne: '' } })
       .sort({ createdAt: -1 })
-      .limit(10);
+      .limit(10)
+      .select('meal_type rating comments date student_name')
+      .lean();
 
     const formattedComments = comments.map(c => ({
       meal_type: c.meal_type,

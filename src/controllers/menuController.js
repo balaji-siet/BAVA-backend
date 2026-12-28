@@ -215,15 +215,19 @@ const duplicateYesterday = async (req, res) => {
   }
 };
 
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 // GET /api/menu/search?q=query
 const searchMenu = async (req, res) => {
   try {
-    const query = (req.query.q || '').trim();
+    const query = (req.query.q || '').trim().slice(0, 64);
     if (!query) {
       return res.status(200).json([]);
     }
 
-    const regex = new RegExp(query, 'i');
+    const regex = new RegExp(escapeRegExp(query), 'i');
     const menus = await Menu.find({
       $or: [
         { 'breakfast.name': regex },

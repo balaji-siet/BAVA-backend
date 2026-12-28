@@ -17,14 +17,16 @@ const { getIndiaDateString } = require('../utils/dateUtils');
 const getForecasts = async (req, res) => {
   try {
     const today = getIndiaDateString();
-    const storedForecasts = await Forecast.find().sort({ date: 1, meal_type: 1 });
+    const [storedForecasts, reservationsToday] = await Promise.all([
+      Forecast.find().sort({ date: 1, meal_type: 1 }).lean(),
+      Reservation.find({ reservation_date: today }).select('breakfast lunch dinner').lean(),
+    ]);
 
     if (storedForecasts && storedForecasts.length > 0) {
       return res.status(200).json(storedForecasts);
     }
 
     // Dynamic fallback calculation based on reservations
-    const reservationsToday = await Reservation.find({ reservation_date: today });
     let bCount = 0, lCount = 0, dCount = 0;
     reservationsToday.forEach(r => {
       if (r.breakfast) bCount++;

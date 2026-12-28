@@ -310,9 +310,9 @@ const studentLogin = async (req, res) => {
 
         const supRole = supervisor.role || "supervisor";
         const token = jwt.sign(
-          { studentId: supervisor._id, rollNumber: supervisor.supervisor_id, role: supRole, name: supervisor.name },
+          { studentId: supervisor._id, rollNumber: supervisor.supervisor_id, role: supRole, name: supervisor.name, tv: supervisor.tokenVersion ?? 0 },
           getJwtSecret(),
-          { expiresIn: "365d" }
+          { expiresIn: "30d" }
         );
 
         console.log("Login Successful (Supervisor via explicit role)");
@@ -352,7 +352,7 @@ const studentLogin = async (req, res) => {
       }
 
       const token = jwt.sign(
-        { studentId: student._id, rollNumber: student.roll_number, role: "student", name: student.name },
+        { studentId: student._id, rollNumber: student.roll_number, role: "student", name: student.name, tv: student.tokenVersion ?? 0 },
         getJwtSecret(),
         { expiresIn: "7d" }
       );
@@ -393,9 +393,9 @@ const studentLogin = async (req, res) => {
 
       const supRole = supervisor.role || "supervisor";
       const token = jwt.sign(
-        { studentId: supervisor._id, rollNumber: supervisor.supervisor_id, role: supRole, name: supervisor.name },
+        { studentId: supervisor._id, rollNumber: supervisor.supervisor_id, role: supRole, name: supervisor.name, tv: supervisor.tokenVersion ?? 0 },
         getJwtSecret(),
-        { expiresIn: "365d" }
+        { expiresIn: "30d" }
       );
       console.log("Login Successful (Supervisor)");
       return res.status(200).json({
@@ -456,9 +456,9 @@ const supervisorLogin = async (req, res) => {
 
     const supRole = supervisor.role || "supervisor";
     const token = jwt.sign(
-      { studentId: supervisor._id, rollNumber: supervisor.supervisor_id, role: supRole, name: supervisor.name },
+      { studentId: supervisor._id, rollNumber: supervisor.supervisor_id, role: supRole, name: supervisor.name, tv: supervisor.tokenVersion ?? 0 },
       getJwtSecret(),
-      { expiresIn: "365d" }
+      { expiresIn: "30d" }
     );
 
     console.log("Login Successful (Supervisor Endpoint)");
@@ -601,6 +601,7 @@ const changePassword = async (req, res) => {
     const passwordHash = await bcrypt.hash(new_password, salt);
 
     user.password = passwordHash;
+    user.tokenVersion = (typeof user.tokenVersion === 'number' ? user.tokenVersion : 0) + 1;
     await user.save();
 
     console.log(`Password changed successfully for ${isStudent ? 'student' : 'supervisor'}: ${user.email || user.roll_number}`);
@@ -650,6 +651,23 @@ const resetPassword = async (req, res) => {
   });
 };
 
+// Authenticated Logout — increments tokenVersion to revoke the active JWT immediately
+const logoutUser = async (req, res) => {
+  try {
+    const role = String(req.userRole || '').toLowerCase().trim();
+    const userId = req.userId;
+    if (userId && role === 'student') {
+      await Student.findByIdAndUpdate(userId, { $inc: { tokenVersion: 1 } });
+    } else if (userId && (role === 'supervisor' || role === 'admin' || role === 'manager')) {
+      await Supervisor.findByIdAndUpdate(userId, { $inc: { tokenVersion: 1 } });
+    }
+    return res.status(200).json({ success: true, message: 'Logged out successfully.' });
+  } catch (error) {
+    console.error('Logout revocation error:', error);
+    return res.status(500).json({ error: 'Failed to revoke session.' });
+  }
+};
+
 module.exports = {
   verifySupervisorCode,
   studentRegister,
@@ -659,5 +677,6 @@ module.exports = {
   getMe,
   changePassword,
   forgotPassword,
-  resetPassword
+  resetPassword,
+  logoutUser
 };

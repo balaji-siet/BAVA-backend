@@ -214,6 +214,10 @@ const getForecast = async (req, res) => {
   }
 };
 
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 // GET /api/students (Supports search and pagination)
 const getStudentsList = async (req, res) => {
   try {
@@ -221,7 +225,8 @@ const getStudentsList = async (req, res) => {
     const query = { status: 'active' };
 
     if (search && typeof search === 'string' && search.trim()) {
-      const regex = new RegExp(search.trim(), 'i');
+      const safeSearch = escapeRegExp(search.trim().slice(0, 64));
+      const regex = new RegExp(safeSearch, 'i');
       query.$or = [
         { name: regex },
         { roll_number: regex },

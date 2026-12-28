@@ -12,5 +12,6 @@ const attendanceSchema = new mongoose.Schema({
 });
 
 attendanceSchema.index({ roll_number: 1, attendance_date: 1, meal_type: 1 }, { unique: true });
+attendanceSchema.index({ attendance_date: 1, meal_type: 1, attendance_status: 1 });
 
 module.exports = mongoose.model('Attendance', attendanceSchema);

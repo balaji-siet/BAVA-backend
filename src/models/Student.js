@@ -39,9 +39,12 @@ const studentSchema = new mongoose.Schema({
   points: { type: Number, default: 0 },
   pushToken: { type: String, default: null },
   role: { type: String, default: 'student', enum: ['student'] },
-  status: { type: String, default: 'active' }
+  status: { type: String, default: 'active' },
+  tokenVersion: { type: Number, default: 0 }
 }, {
   timestamps: true
 });
+
+studentSchema.index({ status: 1, points: -1 });
 
 module.exports = mongoose.model('Student', studentSchema);

@@ -1,4 +1,7 @@
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
+const Student = require('../models/Student');
+const Supervisor = require('../models/Supervisor');
 require('dotenv').config();
 
 const isProd = process.env.NODE_ENV === 'production';
@@ -33,8 +36,28 @@ const normalizeTokenRole = (role) => {
   return null;
 };
 
+async function isTokenVersionValid(decoded, role) {
+  // Only query DB when Mongoose has an active connection (preserves offline unit tests)
+  if (!decoded?.studentId || mongoose.connection.readyState !== 1) {
+    return true;
+  }
+  if (!mongoose.Types.ObjectId.isValid(decoded.studentId)) {
+    return true;
+  }
+  try {
+    const Model = role === 'student' ? Student : Supervisor;
+    const userDoc = await Model.findById(decoded.studentId).select('tokenVersion role').lean();
+    if (!userDoc) return false;
+    const currentTv = typeof userDoc.tokenVersion === 'number' ? userDoc.tokenVersion : 0;
+    const tokenTv = typeof decoded.tv === 'number' ? decoded.tv : 0;
+    return tokenTv === currentTv;
+  } catch {
+    return false;
+  }
+}
+
 // Middleware to verify student JWT token
-const verifyToken = (req, res, next) => {
+const verifyToken = async (req, res, next) => {
   const authHeader = req.headers['authorization'];
   // Support ONLY Authorization: Bearer <token>. Query-string tokens strictly rejected.
   const token = (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer '))
@@ -51,6 +74,10 @@ const verifyToken = (req, res, next) => {
     if (!role) {
       return res.status(401).json({ error: 'Invalid token role. Please login again.' });
     }
+    const tvOk = await isTokenVersionValid(decoded, role);
+    if (!tvOk) {
+      return res.status(401).json({ error: 'Session revoked. Please login again.' });
+    }
     req.userId = decoded.studentId;
     req.userRoll = decoded.rollNumber;
     req.userRole = role;
@@ -64,7 +91,7 @@ const verifyToken = (req, res, next) => {
 };
 
 // Middleware to verify admin/supervisor access
-const verifyAdmin = (req, res, next) => {
+const verifyAdmin = async (req, res, next) => {
   // Option 1: Admin API Key verification for system / authorized server workflows
   const adminKey = req.headers['x-admin-key'] || req.headers['x-admin-secret'];
   const expectedSecret = getAdminSecret();
@@ -91,6 +118,10 @@ const verifyAdmin = (req, res, next) => {
     const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
     const normRole = normalizeTokenRole(decoded.role);
     if (normRole === 'admin' || normRole === 'supervisor' || normRole === 'manager') {
+      const tvOk = await isTokenVersionValid(decoded, normRole);
+      if (!tvOk) {
+        return res.status(401).json({ error: 'Session revoked. Please login again.' });
+      }
       req.userId = decoded.studentId || 0;
       req.userRoll = decoded.rollNumber || 'SUPERVISOR';
       req.userName = decoded.name || 'Supervisor';
@@ -110,6 +141,7 @@ const verifyAdmin = (req, res, next) => {
 module.exports = {
   verifyToken,
   verifyAdmin,
+  isTokenVersionValid,
   getJwtSecret,
   getAdminSecret
 };

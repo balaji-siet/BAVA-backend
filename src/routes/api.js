@@ -185,6 +185,7 @@ router.post('/change-password', rateLimiter(1000, 15 * 60 * 1000), (req, res, ne
 router.post('/auth/forgot-password', rateLimiter(1000, 15 * 60 * 1000), authController.forgotPassword);
 router.post('/forgot-password', rateLimiter(1000, 15 * 60 * 1000), authController.forgotPassword);
 router.post('/auth/reset-password', rateLimiter(1000, 15 * 60 * 1000), authController.resetPassword);
+router.post('/auth/logout', verifyToken, authController.logoutUser);
 router.post('/reset-password', rateLimiter(1000, 15 * 60 * 1000), authController.resetPassword);
 
 router.get('/reservation-device/status', verifyToken, reservationDeviceController.getDeviceStatus);
@@ -307,9 +308,9 @@ router.get('/attendance', verifyToken, attendanceController.getStudentAttendance
 router.get('/dashboard', verifyAdmin, analyticsController.getDashboardAnalytics);
 router.get('/students/non-attending', verifyAdmin, analyticsController.getNonAttendingStudents);
 router.get('/students', verifyAdmin, analyticsController.getStudentsList);
-router.get('/leaderboard', analyticsController.getLeaderboard);
-router.get('/forecast', analyticsController.getForecast);
-router.get('/forecasts', analyticsController.getForecast);
+router.get('/leaderboard', verifyToken, analyticsController.getLeaderboard);
+router.get('/forecast', verifyToken, analyticsController.getForecast);
+router.get('/forecasts', verifyToken, analyticsController.getForecast);
 
 // --- REPORT MODULE ---
 router.get('/reports/daily', verifyAdmin, reportController.getDailyReport);
@@ -470,7 +471,7 @@ router.get('/diagnostics', async (req, res) => {
       totalReservations: reservationsCount,
       totalAttendance: attendanceCount,
       mongoStats: dbStats,
-      maxPoolSizeConfig: parseInt(process.env.MONGO_MAX_POOL_SIZE || '100', 10),
+      maxPoolSizeConfig: parseInt(process.env.MONGO_MAX_POOL_SIZE || '40', 10),
       workerCountConfig: parseInt(process.env.WORKER_COUNT || '1', 10),
       responseTimeMs: duration,
       timestamp: new Date().toISOString()

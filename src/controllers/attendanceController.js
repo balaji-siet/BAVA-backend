@@ -235,8 +235,8 @@ const getStudentAttendance = async (req, res) => {
         return res.status(403).json({ error: 'Forbidden: Cannot access attendance records of another student.' });
       }
 
-      // Strictly query authenticated student's records
-      const records = await Attendance.find({ $or: orConditions }).sort({ attendance_date: -1 });
+      // Strictly query authenticated student's records (capped at 1000 ~= 250 days @ 4 meals/day)
+      const records = await Attendance.find({ $or: orConditions }).sort({ attendance_date: -1 }).limit(1000).lean();
 
       return res.status(200).json(records);
     } else if (SUPERVISOR_ROLES.includes(userRole)) {
@@ -245,12 +245,12 @@ const getStudentAttendance = async (req, res) => {
         return res.status(400).json({ error: 'Roll number query parameter is required for supervisor student lookup.' });
       }
 
-      const student = await Student.findOne({ roll_number: requestedRoll });
+      const student = await Student.findOne({ roll_number: requestedRoll }).select('_id').lean();
       const query = student
         ? { $or: [{ student_id: student._id }, { roll_number: requestedRoll }] }
         : { roll_number: requestedRoll };
 
-      const records = await Attendance.find(query).sort({ attendance_date: -1 });
+      const records = await Attendance.find(query).sort({ attendance_date: -1 }).limit(1000).lean();
       return res.status(200).json(records);
     }
   } catch (error) {
@@ -259,10 +259,20 @@ const getStudentAttendance = async (req, res) => {
   }
 };
 
-// GET /api/attendance/all
+// GET /api/attendance/all (supports optional page/limit; safe cap 2000 for 800+ hostel capacity)
 const getAllAttendance = async (req, res) => {
   try {
-    const records = await Attendance.find().sort({ attendance_date: -1 }).populate('student_id', 'name roll_number hostel_block department');
+    const rawLimit = parseInt(req.query?.limit, 10);
+    const limitNum = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(2000, rawLimit) : 2000;
+    const rawPage = parseInt(req.query?.page, 10);
+    const skipNum = Number.isFinite(rawPage) && rawPage > 1 ? (rawPage - 1) * limitNum : 0;
+
+    const records = await Attendance.find()
+      .sort({ attendance_date: -1 })
+      .skip(skipNum)
+      .limit(limitNum)
+      .populate('student_id', 'name roll_number hostel_block department')
+      .lean();
 
     const formatted = records.map(a => {
       const std = a.student_id || {};

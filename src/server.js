@@ -204,11 +204,57 @@ if (process.env.NODE_ENV === 'production' || process.env.RENDER) {
   }, 14 * 60 * 1000); // 14 minutes
 }
 
+const jwt = require('jsonwebtoken');
+const { getJwtSecret, isTokenVersionValid } = require('./middleware/auth');
+
+io.use(async (socket, next) => {
+  try {
+    const authHeader = socket.handshake.headers?.authorization;
+    const rawToken =
+      socket.handshake.auth?.token ||
+      (typeof authHeader === 'string' && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null);
+    if (rawToken) {
+      const decoded = jwt.verify(rawToken, getJwtSecret(), { algorithms: ['HS256'] });
+      const role = typeof decoded.role === 'string' ? decoded.role.toLowerCase().trim() : '';
+      const tvOk = await isTokenVersionValid(decoded, role);
+      if (tvOk && (role === 'supervisor' || role === 'admin' || role === 'manager')) {
+        socket.data.isSupervisor = true;
+        socket.data.role = role;
+      }
+    }
+  } catch {
+    // Allow unauthenticated sockets to connect without joining privileged rooms
+  }
+  next();
+});
+
 io.on('connection', (socket) => {
+  if (socket.data && socket.data.isSupervisor) {
+    socket.join('supervisors');
+  }
   console.log(`WebSocket client connected: ${socket.id}`);
   socket.on('disconnect', () => {
     console.log(`WebSocket client disconnected: ${socket.id}`);
   });
+});
+
+// Safe process-level crash & unhandled rejection guards (zero secret logging)
+process.on('unhandledRejection', (reason) => {
+  const msg = reason instanceof Error ? reason.message : String(reason);
+  console.error('[UNHANDLED_REJECTION]', msg);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[UNCAUGHT_EXCEPTION]', err && err.message ? err.message : String(err));
+  const forceExit = setTimeout(() => process.exit(1), 5000);
+  forceExit.unref?.();
+  try {
+    server.close(() => {
+      mongoose.connection.close(false).finally(() => process.exit(1));
+    });
+  } catch {
+    process.exit(1);
+  }
 });
 
 // Connect to MongoDB and then start Server
