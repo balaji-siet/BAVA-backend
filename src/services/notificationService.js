@@ -209,7 +209,7 @@ async function checkScheduledCutoffs() {
       // 30 Minutes Before Cutoff: window is [28, 32] minutes remaining
       if (diffMinutes >= 28 && diffMinutes <= 32) {
         await dispatchDemandNotification(m, targetDate, '30MIN').catch(e => {
-          console.error(`[PushService] Error in 30MIN dispatch for ${m}:`, e);
+          console.error('[PushService] Error in 30MIN dispatch:', m, e);
         });
         await dispatchStudentMealReminders(m, targetDate, windowCfg.close_time).catch(e => {
           console.error('[StudentReminder] Error in dispatch:', m, e.message);
@@ -219,7 +219,7 @@ async function checkScheduledCutoffs() {
       // At Cutoff: window is [0, 10] minutes after cutoff
       if (diffMinutes <= 0 && diffMinutes >= -10) {
         await dispatchDemandNotification(m, targetDate, 'FINAL').catch(e => {
-          console.error(`[PushService] Error in FINAL dispatch for ${m}:`, e);
+          console.error('[PushService] Error in FINAL dispatch:', m, e);
         });
         await dispatchCutoffSummaryAlerts(m, targetDate, windowCfg.close_time).catch(e => {
           console.error('[CutoffSummary] Error in dispatch:', m, e.message);
@@ -243,7 +243,7 @@ async function sendMealReport(mealType, targetDate, customTime, customPhoneNumbe
     
     return count;
   } catch (error) {
-    console.error(`Notification Service error sending report for ${mealType}:`, error);
+    console.error('Notification Service error sending report:', mealType, error);
   }
 }
 
