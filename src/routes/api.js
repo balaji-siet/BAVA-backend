@@ -494,6 +494,10 @@ router.get('/diagnostics', verifyAdmin, async (req, res) => {
     const supervisorSmsConfigured = Boolean(
       process.env.FAST2SMS_API_KEY || process.env.TWILIO_ACCOUNT_SID || process.env.MSG91_AUTH_KEY
     );
+    const [studentPushTokenCount, supervisorPushTokenCount] = await Promise.all([
+      Student.countDocuments({ status: 'active', pushToken: { $ne: null } }).catch(() => 0),
+      Supervisor.countDocuments({ pushToken: { $ne: null } }).catch(() => 0)
+    ]);
     return res.status(200).json({
       status: 'online',
       databaseStatus: isConnected ? 'connected' : 'disconnected',
@@ -504,6 +508,8 @@ router.get('/diagnostics', verifyAdmin, async (req, res) => {
       cutoffEmailConfigured: emailStatus.emailProviderConfigured,
       supervisorSmsRecipientCount: smsRecipients.length,
       supervisorSmsConfigured,
+      studentPushTokenCount,
+      supervisorPushTokenCount,
       totalStudents: studentsCount,
       totalSupervisors: supervisorsCount,
       totalReservations: reservationsCount,
