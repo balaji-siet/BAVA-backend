@@ -5,9 +5,10 @@ const readCache = require('../utils/readCache');
 const { sendCutoffSMS } = require('../services/smsService');
 const { getIndiaDateString, getIndiaTomorrowDateString } = require('../utils/dateUtils');
 const { getBusinessNow, getMealWindowSnapshot } = require('../utils/reservationWindow');
+const { DEFAULT_MEAL_CUTOFFS, getEffectiveCutoffDate } = require('../utils/cutoffUtils');
 
 const DEFAULT_TIMINGS = {
-  breakfast: { open_time: '06:00', close_time: '09:30', enabled: true, sms_sent: false },
+  breakfast: { open_time: '06:00', close_time: DEFAULT_MEAL_CUTOFFS.breakfast, enabled: true, sms_sent: false },
   lunch: { open_time: '10:30', close_time: '13:00', enabled: true, sms_sent: false },
   snacks: { open_time: '13:00', close_time: '15:00', enabled: true, sms_sent: false },
   dinner: { open_time: '17:00', close_time: '20:00', enabled: true, sms_sent: false }

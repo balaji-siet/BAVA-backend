@@ -8,6 +8,7 @@ const NotificationDispatchLog = require('../models/NotificationDispatchLog');
 const { getIndiaDateString, getIndiaTomorrowDateString } = require('../utils/dateUtils');
 const { sendTransactionalEmail } = require('./emailOtpService');
 const { sendCutoffSMS } = require('./smsService');
+const { getEffectiveCutoffDate } = require('../utils/cutoffUtils');
 require('dotenv').config();
 
 function getSimulatedDateStr(offsetDays = 0) {
@@ -197,12 +198,10 @@ async function checkScheduledCutoffs() {
       const windowCfg = doc[m];
       if (!windowCfg || !windowCfg.enabled || !windowCfg.close_time) continue;
 
-      // Parse cutoff time on targetDate
+      // Parse cutoff time on effective cutoff date (Breakfast: D - 1 prev night; others: D)
       const [closeHours, closeMinutes] = windowCfg.close_time.split(':').map(Number);
-      const [y, mon, d] = targetDate.split('-').map(Number);
-
-      // Create cutoff Date in local/India timezone
-      const cutoffDate = new Date(y, mon - 1, d, closeHours, closeMinutes, 0, 0);
+      const effectiveCutoffDate = getEffectiveCutoffDate(m, targetDate);
+      const cutoffDate = new Date(`${effectiveCutoffDate}T${String(closeHours).padStart(2, '0')}:${String(closeMinutes).padStart(2, '0')}:00.000+05:30`);
       const diffMs = cutoffDate.getTime() - now.getTime();
       const diffMinutes = Math.floor(diffMs / 60000);
 
