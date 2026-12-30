@@ -351,6 +351,7 @@ router.get('/menu', verifyToken, menuController.getTodayMenu);
 router.post('/feedback', verifyToken, feedbackController.submitFeedback);
 router.post('/feedback/submit', verifyToken, feedbackController.submitFeedback);
 router.get('/feedback/my', verifyToken, feedbackController.getMyFeedback);
+router.get('/feedback/image-quota', verifyToken, feedbackController.getImageQuota);
 router.get('/feedback/counts', verifyAdmin, feedbackController.getComplaintCounts);
 router.patch('/feedback/:id/status', verifyAdmin, feedbackController.updateComplaintStatus);
 router.get('/feedback', verifyAdmin, feedbackController.getAllFeedback);

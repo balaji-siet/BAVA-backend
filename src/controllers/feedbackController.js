@@ -4,6 +4,34 @@ const Student = require('../models/Student');
 const { processAndStoreImage } = require('../utils/photoStorage');
 const { getIndiaDateString } = require('../utils/dateUtils');
 
+const DAILY_IMAGE_LIMIT = 2;
+
+function getIstDayBounds(now = new Date()) {
+  const istDateStr = getIndiaDateString(now);
+  const startUtc = new Date(`${istDateStr}T00:00:00.000+05:30`);
+  const endUtc = new Date(`${istDateStr}T23:59:59.999+05:30`);
+  const resetsAt = new Date(endUtc.getTime() + 1).toISOString();
+  return { startUtc, endUtc, resetsAt, istDateStr };
+}
+
+async function countStudentImagesToday(studentId, userRoll, now = new Date()) {
+  const { startUtc, endUtc } = getIstDayBounds(now);
+  const orFilters = [];
+  if (studentId && mongoose.isValidObjectId(studentId)) {
+    orFilters.push({ student_id: studentId });
+  }
+  if (userRoll) {
+    orFilters.push({ roll_number: String(userRoll).trim().toUpperCase() });
+  }
+  if (orFilters.length === 0) return 0;
+
+  return Feedback.countDocuments({
+    $or: orFilters,
+    createdAt: { $gte: startUtc, $lte: endUtc },
+    photo_url: { $exists: true, $nin: ['', null] }
+  });
+}
+
 // POST /api/feedback
 const submitFeedback = async (req, res) => {
   const studentId = req.userId;
@@ -35,10 +63,23 @@ const submitFeedback = async (req, res) => {
     return res.status(400).json({ error: 'Invalid meal_type. Must be breakfast, lunch, snacks, dinner, or general.' });
   }
 
-  // Process optional photo attachment
+  // Process optional photo attachment (enforce 2 images / student / IST day BEFORE decoding base64)
   const rawImage = photo || photo_base64 || null;
+  const hasImage = Boolean(rawImage && String(rawImage).trim());
+  let imagesUsedToday = 0;
   let photoUrl = '';
-  if (rawImage) {
+  if (hasImage) {
+    imagesUsedToday = await countStudentImagesToday(studentId, userRoll);
+    if (imagesUsedToday >= DAILY_IMAGE_LIMIT) {
+      return res.status(429).json({
+        success: false,
+        code: 'DAILY_IMAGE_LIMIT_REACHED',
+        message: 'You have reached your daily limit of 2 photo uploads. You can upload again after midnight IST.',
+        dailyImageLimit: DAILY_IMAGE_LIMIT,
+        dailyImagesUsed: imagesUsedToday,
+        dailyImagesRemaining: 0
+      });
+    }
     const photoResult = processAndStoreImage(rawImage);
     if (!photoResult.success) {
       return res.status(photoResult.statusCode || 400).json({ error: photoResult.error });
@@ -95,8 +136,14 @@ const submitFeedback = async (req, res) => {
       ]
     });
 
+    const finalUsed = hasImage ? imagesUsedToday + 1 : await countStudentImagesToday(student._id, student.roll_number);
+    const finalRemaining = Math.max(0, DAILY_IMAGE_LIMIT - finalUsed);
+
     res.status(201).json({ 
-      message: 'Feedback submitted successfully', 
+      message: 'Feedback submitted successfully',
+      dailyImageLimit: DAILY_IMAGE_LIMIT,
+      dailyImagesUsed: finalUsed,
+      dailyImagesRemaining: finalRemaining,
       feedback: {
         id: feedback._id,
         rating: feedback.rating,
@@ -524,6 +571,27 @@ const getTodayRatings = async (req, res) => {
   }
 };
 
+// GET /api/feedback/image-quota
+const getImageQuota = async (req, res) => {
+  try {
+    if (!req.userId || req.userRole !== 'student') {
+      return res.status(403).json({ error: 'Forbidden: Only students have a daily image quota.' });
+    }
+    const { resetsAt } = getIstDayBounds();
+    const dailyImagesUsed = await countStudentImagesToday(req.userId, req.userRoll);
+    const dailyImagesRemaining = Math.max(0, DAILY_IMAGE_LIMIT - dailyImagesUsed);
+    return res.status(200).json({
+      dailyImageLimit: DAILY_IMAGE_LIMIT,
+      dailyImagesUsed,
+      dailyImagesRemaining,
+      resetsAt
+    });
+  } catch (error) {
+    console.error('Get image quota error:', error.message);
+    return res.status(500).json({ error: 'Failed to load image quota.' });
+  }
+};
+
 module.exports = {
   submitFeedback,
   getMyFeedback,
@@ -531,5 +599,9 @@ module.exports = {
   getFeedbackSummary,
   getComplaintCounts,
   getTodayRatings,
-  updateComplaintStatus
+  updateComplaintStatus,
+  getImageQuota,
+  DAILY_IMAGE_LIMIT,
+  getIstDayBounds,
+  countStudentImagesToday
 };

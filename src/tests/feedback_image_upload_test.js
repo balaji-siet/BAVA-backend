@@ -24,6 +24,7 @@ const {
 const feedbackController = require('../controllers/feedbackController');
 const Student = require('../models/Student');
 const Feedback = require('../models/Feedback');
+Feedback.countDocuments = async () => 0;
 
 let passedTests = 0;
 let totalTests = 0;
@@ -82,7 +83,7 @@ function createMockWebp() {
     assert.strictEqual(detectImageType(jpegBuf), 'jpg');
     const result = processAndStoreImage(jpegBuf);
     assert.strictEqual(result.success, true);
-    assert(result.photoUrl.endsWith('.jpg'));
+    assert(result.photoUrl.startsWith('data:image/jpeg;base64,'));
     // Clean up test file if written
     const savedPath = path.join(__dirname, '../../public', result.photoUrl);
     if (fs.existsSync(savedPath)) fs.unlinkSync(savedPath);
@@ -93,7 +94,7 @@ function createMockWebp() {
     assert.strictEqual(detectImageType(pngBuf), 'png');
     const result = processAndStoreImage(pngBuf);
     assert.strictEqual(result.success, true);
-    assert(result.photoUrl.endsWith('.png'));
+    assert(result.photoUrl.startsWith('data:image/png;base64,'));
     const savedPath = path.join(__dirname, '../../public', result.photoUrl);
     if (fs.existsSync(savedPath)) fs.unlinkSync(savedPath);
   });
@@ -103,7 +104,7 @@ function createMockWebp() {
     assert.strictEqual(detectImageType(webpBuf), 'webp');
     const result = processAndStoreImage(webpBuf);
     assert.strictEqual(result.success, true);
-    assert(result.photoUrl.endsWith('.webp'));
+    assert(result.photoUrl.startsWith('data:image/webp;base64,'));
     const savedPath = path.join(__dirname, '../../public', result.photoUrl);
     if (fs.existsSync(savedPath)) fs.unlinkSync(savedPath);
   });
@@ -152,12 +153,12 @@ function createMockWebp() {
   // ---------------------------------------------------------------------------
   // 3. Oversized Image Validation
   // ---------------------------------------------------------------------------
-  runTest('3.1: Image exceeding 5 MB rejected with 413 Payload Too Large', () => {
+  runTest('3.1: Image exceeding 500 KB rejected with 413 Payload Too Large', () => {
     const oversizedBuffer = Buffer.alloc(MAX_IMAGE_SIZE_BYTES + 1024, 0xFF);
     const result = processAndStoreImage(oversizedBuffer);
     assert.strictEqual(result.success, false);
     assert.strictEqual(result.statusCode, 413);
-    assert(result.error.includes('under 5 MB'));
+    assert(result.error.includes('500 KB'));
   });
 
   // ---------------------------------------------------------------------------
@@ -258,7 +259,7 @@ function createMockWebp() {
       assert.strictEqual(data.message, 'Feedback submitted successfully');
       assert.strictEqual(data.feedback.rating, 5);
       assert.strictEqual(data.feedback.meal_type, 'breakfast');
-      assert(data.feedback.photo_url.endsWith('.jpg'), 'photo_url must be generated jpg path');
+      assert(data.feedback.photo_url.startsWith('data:image/jpeg;base64,'), 'photo_url must be generated jpeg data URI');
       
       // Clean up written file
       const savedPath = path.join(__dirname, '../../public', data.feedback.photo_url);
@@ -285,7 +286,7 @@ function createMockWebp() {
 
       assert.strictEqual(res.status, 201);
       const data = await res.json();
-      assert(data.feedback.photo_url.endsWith('.png'));
+      assert(data.feedback.photo_url.startsWith('data:image/png;base64,'));
 
       const savedPath = path.join(__dirname, '../../public', data.feedback.photo_url);
       if (fs.existsSync(savedPath)) fs.unlinkSync(savedPath);
@@ -311,7 +312,7 @@ function createMockWebp() {
 
       assert.strictEqual(res.status, 201);
       const data = await res.json();
-      assert(data.feedback.photo_url.endsWith('.webp'));
+      assert(data.feedback.photo_url.startsWith('data:image/webp;base64,'));
 
       const savedPath = path.join(__dirname, '../../public', data.feedback.photo_url);
       if (fs.existsSync(savedPath)) fs.unlinkSync(savedPath);
@@ -355,7 +356,7 @@ function createMockWebp() {
 
       assert.strictEqual(res.status, 413);
       const data = await res.json();
-      assert(data.error.includes('5 MB'));
+      assert(data.error.includes('500 KB'));
     });
 
     await runAsyncTest('5.6: Real feedbackController rejects malicious/unsupported upload with 415', async () => {

@@ -31,7 +31,7 @@ check('W2.4 isTokenVersionValid blocks non-active student accounts', authSrc.inc
 
 // 3. Magic-byte image upload validation
 check('W2.5 photoStorage validates JPEG, PNG, and WebP magic bytes', photoSrc.includes('0xFF && buffer[1] === 0xD8 && buffer[2] === 0xFF') && photoSrc.includes('0x89 && buffer[1] === 0x50'));
-check('W2.6 photoStorage caps upload size at 5 MB', photoSrc.includes('5 * 1024 * 1024'));
+check('W2.6 photoStorage caps upload size at 500 KB', photoSrc.includes('500 * 1024'));
 
 // 4. Diagnostics auth & stack-trace suppression
 check('W2.7 /api/diagnostics gated behind verifyAdmin', apiSrc.includes("router.get('/diagnostics', verifyAdmin,"));
