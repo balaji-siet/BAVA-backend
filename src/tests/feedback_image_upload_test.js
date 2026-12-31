@@ -153,12 +153,12 @@ function createMockWebp() {
   // ---------------------------------------------------------------------------
   // 3. Oversized Image Validation
   // ---------------------------------------------------------------------------
-  runTest('3.1: Image exceeding 500 KB rejected with 413 Payload Too Large', () => {
+  runTest('3.1: Image exceeding 150 KB rejected with 400 Bad Request', () => {
     const oversizedBuffer = Buffer.alloc(MAX_IMAGE_SIZE_BYTES + 1024, 0xFF);
     const result = processAndStoreImage(oversizedBuffer);
     assert.strictEqual(result.success, false);
-    assert.strictEqual(result.statusCode, 413);
-    assert(result.error.includes('500 KB'));
+    assert.strictEqual(result.statusCode, 400);
+    assert(result.error.includes('150 KB'));
   });
 
   // ---------------------------------------------------------------------------
@@ -259,7 +259,12 @@ function createMockWebp() {
       assert.strictEqual(data.message, 'Feedback submitted successfully');
       assert.strictEqual(data.feedback.rating, 5);
       assert.strictEqual(data.feedback.meal_type, 'breakfast');
-      assert(data.feedback.photo_url.startsWith('data:image/jpeg;base64,'), 'photo_url must be generated jpeg data URI');
+      assert(/^\/api\/feedback\/[a-f0-9]{24}\/photo$/.test(data.feedback.photo_url), 'photo_url must be /api/feedback/:id/photo');
+      assert.strictEqual(data.feedback.hasPhoto, true);
+      const savedDoc = mockFeedbackCollection[mockFeedbackCollection.length - 1];
+      assert(Buffer.isBuffer(savedDoc.photo.data), 'photo.data must be stored as a binary Buffer');
+      assert.strictEqual(savedDoc.photo.contentType, 'image/jpeg');
+      assert.strictEqual(savedDoc.photo.sizeBytes, validJpeg.length);
       
       // Clean up written file
       const savedPath = path.join(__dirname, '../../public', data.feedback.photo_url);
@@ -286,7 +291,8 @@ function createMockWebp() {
 
       assert.strictEqual(res.status, 201);
       const data = await res.json();
-      assert(data.feedback.photo_url.startsWith('data:image/png;base64,'));
+      assert(/^\/api\/feedback\/[a-f0-9]{24}\/photo$/.test(data.feedback.photo_url));
+      assert.strictEqual(mockFeedbackCollection[mockFeedbackCollection.length - 1].photo.contentType, 'image/png');
 
       const savedPath = path.join(__dirname, '../../public', data.feedback.photo_url);
       if (fs.existsSync(savedPath)) fs.unlinkSync(savedPath);
@@ -312,7 +318,8 @@ function createMockWebp() {
 
       assert.strictEqual(res.status, 201);
       const data = await res.json();
-      assert(data.feedback.photo_url.startsWith('data:image/webp;base64,'));
+      assert(/^\/api\/feedback\/[a-f0-9]{24}\/photo$/.test(data.feedback.photo_url));
+      assert.strictEqual(mockFeedbackCollection[mockFeedbackCollection.length - 1].photo.contentType, 'image/webp');
 
       const savedPath = path.join(__dirname, '../../public', data.feedback.photo_url);
       if (fs.existsSync(savedPath)) fs.unlinkSync(savedPath);
@@ -339,7 +346,7 @@ function createMockWebp() {
       assert.strictEqual(data.feedback.photo_url, '', 'photo_url must be empty string');
     });
 
-    await runAsyncTest('5.5: Real feedbackController rejects oversized image with 413', async () => {
+    await runAsyncTest('5.5: Real feedbackController rejects oversized image with 400', async () => {
       const bigBuf = Buffer.alloc(MAX_IMAGE_SIZE_BYTES + 500, 0xFF);
       const res = await fetch(`http://127.0.0.1:${port}/api/feedback`, {
         method: 'POST',
@@ -354,9 +361,9 @@ function createMockWebp() {
         })
       });
 
-      assert.strictEqual(res.status, 413);
+      assert.strictEqual(res.status, 400);
       const data = await res.json();
-      assert(data.error.includes('500 KB'));
+      assert(data.error.includes('150 KB'));
     });
 
     await runAsyncTest('5.6: Real feedbackController rejects malicious/unsupported upload with 415', async () => {

@@ -676,6 +676,61 @@ const forgotPassword = async (req, res) => {
   }
 };
 
+// Verify 6-digit Reset OTP without consuming it (gates New Password step on frontend)
+const verifyResetOtp = async (req, res) => {
+  const { identifier, email, otp } = req.body || {};
+  const rawId = typeof identifier === 'string' && identifier.trim()
+    ? identifier.trim()
+    : (typeof email === 'string' ? email.trim() : '');
+  const cleanOtp = typeof otp === 'string' || typeof otp === 'number' ? String(otp).trim() : '';
+
+  if (!rawId || !/^\d{6}$/.test(cleanOtp)) {
+    return res.status(400).json({ error: 'Valid identifier and 6-digit verification code are required.' });
+  }
+
+  try {
+    const lowerId = rawId.toLowerCase();
+    let user = await Student.findOne({
+      $or: [{ email: lowerId }, { roll_number: rawId.toUpperCase() }],
+      status: 'active'
+    });
+    if (!user) {
+      user = await Supervisor.findOne({
+        $or: [{ email: lowerId }, { supervisor_id: rawId.toUpperCase() }]
+      });
+    }
+
+    if (
+      !user ||
+      !user.resetOtpHash ||
+      user.resetOtpUsed ||
+      !user.resetOtpExpiresAt ||
+      user.resetOtpExpiresAt.getTime() < Date.now() ||
+      (user.resetOtpAttempts || 0) >= 5
+    ) {
+      return res.status(400).json({ error: 'Invalid or expired verification code.' });
+    }
+
+    const candidateHash = hashOtp(cleanOtp);
+    if (!timingSafeCompare(user.resetOtpHash, candidateHash)) {
+      const nextAttempts = (user.resetOtpAttempts || 0) + 1;
+      user.resetOtpAttempts = nextAttempts;
+      if (nextAttempts >= 5) {
+        user.resetOtpHash = null;
+        user.resetOtpExpiresAt = null;
+        user.resetOtpUsed = true;
+      }
+      await user.save();
+      return res.status(400).json({ error: 'Invalid or expired verification code.' });
+    }
+
+    return res.status(200).json({ verified: true, message: 'Verification code confirmed.' });
+  } catch (error) {
+    console.error('Verify reset OTP error:', error.message);
+    return res.status(500).json({ error: 'Service error verifying code.' });
+  }
+};
+
 // Reset Password with 6-digit Email OTP — timingSafeEqual + 5-attempt lockout + tokenVersion bump
 const resetPassword = async (req, res) => {
   const { identifier, email, otp, newPassword } = req.body || {};
@@ -776,6 +831,7 @@ module.exports = {
   getMe,
   changePassword,
   forgotPassword,
+  verifyResetOtp,
   resetPassword,
   logoutUser
 };

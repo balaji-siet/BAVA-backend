@@ -17,6 +17,12 @@ const feedbackSchema = new mongoose.Schema({
   rating: { type: Number, required: true, min: 1, max: 5 },
   comments: { type: String, default: '' },
   photo_url: { type: String, default: '' },
+  photo: {
+    data: { type: Buffer, select: false },
+    contentType: { type: String, default: '' },
+    sizeBytes: { type: Number, default: 0 },
+    uploadedAt: { type: Date, default: null }
+  },
   date: { type: String, default: () => new Date().toISOString().split('T')[0] },
   status: {
     type: String,

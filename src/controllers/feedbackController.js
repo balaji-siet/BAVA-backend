@@ -28,7 +28,14 @@ async function countStudentImagesToday(studentId, userRoll, now = new Date()) {
   return Feedback.countDocuments({
     $or: orFilters,
     createdAt: { $gte: startUtc, $lte: endUtc },
-    photo_url: { $exists: true, $nin: ['', null] }
+    $and: [
+      {
+        $or: [
+          { photo_url: { $exists: true, $nin: ['', null] } },
+          { 'photo.sizeBytes': { $gt: 0 } }
+        ]
+      }
+    ]
   });
 }
 
@@ -68,6 +75,8 @@ const submitFeedback = async (req, res) => {
   const hasImage = Boolean(rawImage && String(rawImage).trim());
   let imagesUsedToday = 0;
   let photoUrl = '';
+  let photoDoc = undefined;
+  const feedbackId = new mongoose.Types.ObjectId();
   if (hasImage) {
     imagesUsedToday = await countStudentImagesToday(studentId, userRoll);
     if (imagesUsedToday >= DAILY_IMAGE_LIMIT) {
@@ -84,7 +93,13 @@ const submitFeedback = async (req, res) => {
     if (!photoResult.success) {
       return res.status(photoResult.statusCode || 400).json({ error: photoResult.error });
     }
-    photoUrl = photoResult.photoUrl;
+    photoUrl = `/api/feedback/${feedbackId}/photo`;
+    photoDoc = {
+      data: photoResult.buffer,
+      contentType: photoResult.contentType,
+      sizeBytes: photoResult.sizeBytes,
+      uploadedAt: new Date()
+    };
   }
 
   try {
@@ -115,6 +130,7 @@ const submitFeedback = async (req, res) => {
     const today = getIndiaDateString();
 
     const feedback = await Feedback.create({
+      _id: feedbackId,
       student_id: student._id,
       roll_number: student.roll_number,
       student_name: student.name,
@@ -122,6 +138,7 @@ const submitFeedback = async (req, res) => {
       rating: ratingVal,
       comments: sanitizedComments,
       photo_url: photoUrl,
+      ...(photoDoc ? { photo: photoDoc } : {}),
       date: today,
       status: 'PENDING',
       status_history: [
@@ -149,6 +166,8 @@ const submitFeedback = async (req, res) => {
         rating: feedback.rating,
         comments: feedback.comments,
         photo_url: feedback.photo_url,
+        hasPhoto: hasImage,
+        photoUrl: hasImage ? feedback.photo_url : '',
         meal_type: feedback.meal_type,
         status: feedback.status || 'PENDING',
         resolution_remark: feedback.resolution_remark || '',
@@ -203,24 +222,31 @@ const getMyFeedback = async (req, res) => {
     }
 
     const feedbackList = await Feedback.find({ $or: orConditions })
+      .select('-photo.data')
       .sort({ createdAt: -1 })
       .lean();
 
-    const formatted = feedbackList.map(f => ({
-      id: f._id,
-      rating: f.rating,
-      comments: f.comments || '',
-      photo_url: f.photo_url || '',
-      meal_type: f.meal_type || 'General',
-      date: f.date,
-      status: f.status || 'PENDING',
-      resolution_remark: f.resolution_remark || '',
-      resolved_at: f.resolved_at || null,
-      resolved_by: f.resolved_by?.name || '',
-      status_history: f.status_history || [],
-      created_at: f.createdAt,
-      updated_at: f.updatedAt
-    }));
+    const formatted = feedbackList.map(f => {
+      const hasPhoto = Boolean((f.photo && f.photo.sizeBytes > 0) || f.photo_url);
+      const photoUrl = f.photo_url || (hasPhoto ? `/api/feedback/${f._id}/photo` : '');
+      return {
+        id: f._id,
+        rating: f.rating,
+        comments: f.comments || '',
+        photo_url: photoUrl,
+        hasPhoto,
+        photoUrl,
+        meal_type: f.meal_type || 'General',
+        date: f.date,
+        status: f.status || 'PENDING',
+        resolution_remark: f.resolution_remark || '',
+        resolved_at: f.resolved_at || null,
+        resolved_by: f.resolved_by?.name || '',
+        status_history: f.status_history || [],
+        created_at: f.createdAt,
+        updated_at: f.updatedAt
+      };
+    });
 
     res.status(200).json(formatted);
   } catch (error) {
@@ -264,6 +290,7 @@ const getAllFeedback = async (req, res) => {
     const maxLimit = Math.min(parseInt(limit, 10) || 100, 200);
 
     const feedbackList = await Feedback.find(query)
+      .select('-photo.data')
       .sort({ createdAt: -1 })
       .limit(maxLimit)
       .populate('student_id', 'name roll_number hostel_block department')
@@ -271,11 +298,15 @@ const getAllFeedback = async (req, res) => {
 
     const formatted = feedbackList.map(f => {
       const std = f.student_id || {};
+      const hasPhoto = Boolean((f.photo && f.photo.sizeBytes > 0) || f.photo_url);
+      const photoUrl = f.photo_url || (hasPhoto ? `/api/feedback/${f._id}/photo` : '');
       return {
         id: f._id,
         rating: f.rating,
         comments: f.comments || '',
-        photo_url: f.photo_url || '',
+        photo_url: photoUrl,
+        hasPhoto,
+        photoUrl,
         meal_type: f.meal_type || 'General',
         date: f.date,
         status: f.status || 'PENDING',
@@ -552,13 +583,13 @@ const getTodayRatings = async (req, res) => {
         return res.status(403).json({ error: 'Forbidden: Cannot view ratings of another student.' });
       }
 
-      const ratings = await Feedback.find({ $or: orConditions }).sort({ createdAt: -1 }).lean();
+      const ratings = await Feedback.find({ $or: orConditions }).select('-photo.data').sort({ createdAt: -1 }).lean();
 
       return res.status(200).json(ratings);
     } else if (userRole === 'supervisor' || userRole === 'admin' || userRole === 'manager') {
       if ((req.query && req.query.roll_number)) {
         const targetRoll = String((req.query && req.query.roll_number)).trim().toUpperCase();
-        const ratings = await Feedback.find({ roll_number: targetRoll, date: today }).sort({ createdAt: -1 }).lean();
+        const ratings = await Feedback.find({ roll_number: targetRoll, date: today }).select('-photo.data').sort({ createdAt: -1 }).lean();
         return res.status(200).json(ratings);
       }
       return res.status(400).json({ error: 'Roll number query parameter is required for supervisor student rating query.' });
@@ -592,6 +623,59 @@ const getImageQuota = async (req, res) => {
   }
 };
 
+// GET /api/feedback/:id/photo
+const getFeedbackPhoto = async (req, res) => {
+  try {
+    if (!req.userId || !req.userRole) {
+      return res.status(401).json({ error: 'Authentication required.' });
+    }
+    const { id } = req.params;
+    if (!id || !mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ error: 'Invalid feedback ID.' });
+    }
+
+    const doc = await Feedback.findById(id)
+      .select('+photo.data photo.contentType photo.sizeBytes student_id roll_number photo_url')
+      .lean();
+    if (!doc) {
+      return res.status(404).json({ error: 'Feedback not found.' });
+    }
+
+    const role = String(req.userRole || '').toLowerCase();
+    if (role === 'student') {
+      const sameId = doc.student_id && String(doc.student_id) === String(req.userId);
+      const sameRoll = doc.roll_number && req.userRoll && doc.roll_number.toUpperCase() === String(req.userRoll).trim().toUpperCase();
+      if (!sameId && !sameRoll) {
+        return res.status(403).json({ error: 'Forbidden: Cannot access another student\'s feedback photo.' });
+      }
+    }
+
+    if (doc.photo && doc.photo.data) {
+      const buf = Buffer.isBuffer(doc.photo.data)
+        ? doc.photo.data
+        : (doc.photo.data.buffer ? Buffer.from(doc.photo.data.buffer) : Buffer.from(doc.photo.data));
+      res.set('Content-Type', doc.photo.contentType || 'image/jpeg');
+      res.set('Cache-Control', 'private, max-age=86400');
+      return res.status(200).send(buf);
+    }
+
+    // Legacy data URI fallback
+    if (typeof doc.photo_url === 'string' && doc.photo_url.startsWith('data:')) {
+      const match = doc.photo_url.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        res.set('Content-Type', match[1]);
+        res.set('Cache-Control', 'private, max-age=86400');
+        return res.status(200).send(Buffer.from(match[2], 'base64'));
+      }
+    }
+
+    return res.status(404).json({ error: 'No photo attached to this feedback.' });
+  } catch (error) {
+    console.error('Get feedback photo error:', error.message);
+    return res.status(500).json({ error: 'Failed to retrieve feedback photo.' });
+  }
+};
+
 module.exports = {
   submitFeedback,
   getMyFeedback,
@@ -601,6 +685,7 @@ module.exports = {
   getTodayRatings,
   updateComplaintStatus,
   getImageQuota,
+  getFeedbackPhoto,
   DAILY_IMAGE_LIMIT,
   getIstDayBounds,
   countStudentImagesToday

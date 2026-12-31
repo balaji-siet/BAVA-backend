@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const MAX_IMAGE_SIZE_BYTES = 500 * 1024; // 500 KB (decoded binary limit for Atlas M0)
+const MAX_IMAGE_SIZE_BYTES = 150 * 1024; // 150 KB (compressed binary Buffer limit for Atlas M0)
 
 const UPLOAD_DIR = path.join(__dirname, '../../uploads/feedback');
 
@@ -104,7 +104,7 @@ function processAndStoreImage(imageData) {
   }
 
   if (buffer.length > MAX_IMAGE_SIZE_BYTES) {
-    return { success: false, statusCode: 413, error: 'Image must be 500 KB or smaller.' };
+    return { success: false, statusCode: 400, error: 'Image must be 150 KB or smaller after compression.' };
   }
 
   if (isDangerousContent(buffer)) {
@@ -116,10 +116,13 @@ function processAndStoreImage(imageData) {
     return { success: false, statusCode: 415, error: 'Invalid image format. Allowed formats: JPEG, PNG, WEBP.' };
   }
 
-  // Store validated image directly as a data URI in MongoDB (no ephemeral disk writes on Render)
+  // Return validated binary Buffer to store directly in MongoDB (photo.data)
   const mime = ext === 'jpg' ? 'image/jpeg' : (ext === 'png' ? 'image/png' : 'image/webp');
   return {
     success: true,
+    buffer,
+    contentType: mime,
+    sizeBytes: buffer.length,
     photoUrl: `data:${mime};base64,${buffer.toString('base64')}`
   };
 }

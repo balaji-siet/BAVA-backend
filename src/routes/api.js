@@ -185,6 +185,7 @@ router.post('/change-password', rateLimiter(1000, 15 * 60 * 1000), (req, res, ne
 });
 router.post('/auth/forgot-password', rateLimiter(1000, 15 * 60 * 1000), authController.forgotPassword);
 router.post('/forgot-password', rateLimiter(1000, 15 * 60 * 1000), authController.forgotPassword);
+router.post('/auth/verify-reset-otp', rateLimiter(20, 15 * 60 * 1000), authController.verifyResetOtp);
 router.post('/auth/reset-password', rateLimiter(1000, 15 * 60 * 1000), authController.resetPassword);
 router.post('/auth/logout', verifyToken, authController.logoutUser);
 router.post('/reset-password', rateLimiter(1000, 15 * 60 * 1000), authController.resetPassword);
@@ -353,6 +354,7 @@ router.post('/feedback/submit', verifyToken, feedbackController.submitFeedback);
 router.get('/feedback/my', verifyToken, feedbackController.getMyFeedback);
 router.get('/feedback/image-quota', verifyToken, feedbackController.getImageQuota);
 router.get('/feedback/counts', verifyAdmin, feedbackController.getComplaintCounts);
+router.get('/feedback/:id/photo', verifyToken, feedbackController.getFeedbackPhoto);
 router.patch('/feedback/:id/status', verifyAdmin, feedbackController.updateComplaintStatus);
 router.get('/feedback', verifyAdmin, feedbackController.getAllFeedback);
 router.get('/feedback/summary', verifyToken, feedbackController.getFeedbackSummary);
