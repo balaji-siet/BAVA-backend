@@ -1,5 +1,5 @@
 /**
- * SMART MESS — Security, Invite Code & Dynamic Cutoff Regression Test
+ * Saffron — Security, Invite Code & Dynamic Cutoff Regression Test
  * Run: node src/tests/security_and_invite_code_test.js
  */
 const assert = require('assert');
@@ -43,7 +43,7 @@ async function request(baseUrl, method, path, body = null, headers = {}) {
 
 (async () => {
   console.log('============================================================');
-  console.log('SMART MESS — SECURITY & INVITE CODE REGRESSION TEST');
+  console.log('Saffron — SECURITY & INVITE CODE REGRESSION TEST');
   console.log('============================================================');
 
   const app = express();

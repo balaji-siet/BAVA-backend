@@ -1,5 +1,5 @@
 /**
- * SRI SHAKTHI SMART MESS - CENTRALIZED REGISTRATION VALIDATION UTILITIES
+ * Saffron - CENTRALIZED REGISTRATION VALIDATION UTILITIES
  */
 
 const { normalizeIndianPhoneNumber } = require('./phoneUtils');

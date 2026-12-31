@@ -1,5 +1,5 @@
 /**
- * Canonical SMART MESS IST (Asia/Kolkata, +05:30) cutoff date resolver.
+ * Canonical Saffron IST (Asia/Kolkata, +05:30) cutoff date resolver.
  * - Breakfast cutoff is ALWAYS on D - 1 (previous day night).
  * - Lunch, Snacks, and Dinner cutoffs are ALWAYS on D (same selected day).
  */

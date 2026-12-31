@@ -8,7 +8,7 @@ if (process.env.USE_CLUSTER === 'true') {
   if (cluster.isPrimary || cluster.isMaster) {
     const numWorkers = parseInt(process.env.WORKER_COUNT || '2', 10);
     console.log(`============================================================`);
-    console.log(`SRI SHAKTHI SMART MESS — MULTI-PROCESS CLUSTER MASTER (${process.pid})`);
+    console.log(`Saffron — MULTI-PROCESS CLUSTER MASTER (${process.pid})`);
     console.log(`CPU Cores Available: ${os.cpus().length} | Forking ${numWorkers} Optimal Workers...`);
     console.log(`============================================================`);
 
@@ -125,13 +125,13 @@ app.get('/', (req, res) => {
   if (isConnected) {
     res.status(200).json({
       status: 'healthy',
-      server: 'SMART MESS Backend',
+      server: 'Saffron Backend',
       database: 'connected'
     });
   } else {
     res.status(200).json({
       status: 'healthy',
-      server: 'SMART MESS Backend',
+      server: 'Saffron Backend',
       database: 'disconnected',
       reason: errorReason || 'MongoDB Atlas connection in progress or unreachable'
     });
@@ -145,13 +145,13 @@ app.get('/health', (req, res) => {
   if (isConnected) {
     res.status(200).json({
       status: 'healthy',
-      server: 'SMART MESS Backend',
+      server: 'Saffron Backend',
       database: 'connected'
     });
   } else {
     res.status(200).json({
       status: 'healthy',
-      server: 'SMART MESS Backend',
+      server: 'Saffron Backend',
       database: 'disconnected',
       reason: errorReason || 'MongoDB Atlas connection in progress or unreachable'
     });
@@ -279,7 +279,7 @@ process.on('uncaughtException', (err) => {
 
   const httpServer = server.listen(PORT, '0.0.0.0', () => {
     console.log(`============================================================`);
-    console.log(`SRI Shakthi Smart Mess server is running on port ${PORT}`);
+    console.log(`Saffron server is running on port ${PORT}`);
     console.log(`Bound to host: 0.0.0.0`);
     console.log(`Env Mode: ${process.env.NODE_ENV || 'development'}`);
     console.log(`API base URL: http://0.0.0.0:${PORT}/api`);

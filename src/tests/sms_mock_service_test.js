@@ -2,7 +2,7 @@ const assert = require('assert');
 const path = require('path');
 
 console.log('============================================================');
-console.log('SMART MESS — LOCAL MOCKED SMS SERVICE TEST SUITE');
+console.log('Saffron — LOCAL MOCKED SMS SERVICE TEST SUITE');
 console.log('============================================================');
 
 // Ensure production DB is never connected
@@ -129,7 +129,7 @@ async function runTest(name, fn) {
 
     const result = await dispatchSMS({
       to: '9876543210',
-      messageBody: 'SMART MESS Cutoff Alert: Lunch 45 students',
+      messageBody: 'Saffron Cutoff Alert: Lunch 45 students',
       metadata: { meal: 'lunch', count: 45 }
     });
 
@@ -167,7 +167,7 @@ async function runTest(name, fn) {
 
     const result = await dispatchSMS({
       to: '+919876543210',
-      messageBody: 'SMART MESS Cutoff Alert: Breakfast 32 students',
+      messageBody: 'Saffron Cutoff Alert: Breakfast 32 students',
       metadata: { meal: 'breakfast', count: 32 }
     });
 
@@ -236,7 +236,7 @@ async function runTest(name, fn) {
 
     mockFetchHandler = async (url, options) => {
       const body = JSON.parse(options.body);
-      assert(body.message.includes('SMART MESS'));
+      assert(body.message.includes('Saffron'));
       assert(body.message.includes('Dinner'));
       assert(body.message.includes('58'));
       return {

@@ -1,5 +1,5 @@
 /**
- * SMART MESS — PHASE 2 BUG RECTIFICATION & INTEGRATION TEST SUITE
+ * Saffron — PHASE 2 BUG RECTIFICATION & INTEGRATION TEST SUITE
  * 
  * Verifies:
  * BUG 1: Meal reservation & cancellation cutoff enforcement, timezone handling, midnight boundaries, invalid dates, authorization, concurrent requests
@@ -190,7 +190,7 @@ const supervisorToken = mintToken({ studentId: "sup_1", rollNumber: "SUP01", rol
 
 (async () => {
   console.log("============================================================");
-  console.log("SMART MESS — PHASE 2 BUG RECTIFICATION REGRESSION SUITE");
+  console.log("Saffron — PHASE 2 BUG RECTIFICATION REGRESSION SUITE");
   console.log("============================================================");
 
   const server = http.createServer(app);

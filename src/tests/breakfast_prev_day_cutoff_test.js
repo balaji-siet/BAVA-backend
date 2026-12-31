@@ -2,7 +2,7 @@ const assert = require('assert');
 const { getEffectiveCutoffDate, evaluateMealCutoff } = require('../utils/cutoffUtils');
 
 console.log('============================================================');
-console.log('SMART MESS — BREAKFAST D-1 CUTOFF ENFORCEMENT TEST SUITE');
+console.log('Saffron — BREAKFAST D-1 CUTOFF ENFORCEMENT TEST SUITE');
 console.log('============================================================');
 
 const D = '2026-12-31';

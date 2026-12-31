@@ -12,7 +12,7 @@ async function test(name, fn) {
 
 (async () => {
   console.log('============================================================');
-  console.log('SMART MESS — DAILY 2-IMAGE QUOTA (IST) UNIT TEST SUITE');
+  console.log('Saffron — DAILY 2-IMAGE QUOTA (IST) UNIT TEST SUITE');
   console.log('============================================================');
 
   const validJpeg = 'data:image/jpeg;base64,' + Buffer.from([

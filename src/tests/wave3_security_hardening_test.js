@@ -15,7 +15,7 @@ function check(name, cond, detail = '') {
 }
 
 console.log('============================================================');
-console.log('SMART MESS — WAVE 3 SOCKET.IO REVOCATION & USER ROOM SUITE');
+console.log('Saffron — WAVE 3 SOCKET.IO REVOCATION & USER ROOM SUITE');
 console.log('============================================================');
 
 // 1. Safe no-op when io is unset or userId missing

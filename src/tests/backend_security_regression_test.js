@@ -1,5 +1,5 @@
 /**
- * SMART MESS - BACKEND SECURITY REGRESSION TEST HARNESS (GATE 1 FINAL VERIFICATION)
+ * Saffron - BACKEND SECURITY REGRESSION TEST HARNESS (GATE 1 FINAL VERIFICATION)
  * 
  * Verifies:
  * 1. Safe shutdown of unauthenticated forgot-password token issuance & enumeration across ALL aliases:
@@ -77,7 +77,7 @@ function makeRequest(server, path, options = {}) {
 
 (async () => {
   console.log("============================================================");
-  console.log("SMART MESS — BACKEND SECURITY REGRESSION TEST (GATE 1 FINAL)");
+  console.log("Saffron — BACKEND SECURITY REGRESSION TEST (GATE 1 FINAL)");
   console.log("============================================================");
 
   const server = http.createServer(app);

@@ -20,7 +20,7 @@ function check(name, cond, detail = '') {
 
 (async () => {
   console.log('============================================================');
-  console.log('SMART MESS — WAVE 1 SECURITY HARDENING REGRESSION SUITE');
+  console.log('Saffron — WAVE 1 SECURITY HARDENING REGRESSION SUITE');
   console.log('============================================================');
 
   // M-3: CSV formula-injection escaping + RFC-4180 quoting

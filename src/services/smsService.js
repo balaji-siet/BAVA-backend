@@ -201,7 +201,7 @@ async function dispatchSMS({ to, messageBody, metadata = {} }) {
 async function sendCutoffSMS({ meal, date, cutoff_time, count, customPhoneNumber }) {
   const dateFormatted = formatDateDisplay(date);
   const mealTitle = meal.charAt(0).toUpperCase() + meal.slice(1);
-  const messageBody = `SMART MESS\nReservation Closed\n\nMeal:\n${mealTitle}\n\nDate:\n${dateFormatted}\n\nReservation Closed:\n${cutoff_time}\n\nTotal Students Reserved:\n${count}\n\nPlease prepare food for approximately ${count} students.\n\nSMART MESS System`;
+  const messageBody = `Saffron\nReservation Closed\n\nMeal:\n${mealTitle}\n\nDate:\n${dateFormatted}\n\nReservation Closed:\n${cutoff_time}\n\nTotal Students Reserved:\n${count}\n\nPlease prepare food for approximately ${count} students.\n\nSaffron System`;
 
   console.log(`\n====================================================`);
   console.log(`[SMS DISPATCH] Triggered for ${mealTitle} on ${date}`);

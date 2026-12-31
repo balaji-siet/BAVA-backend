@@ -13,7 +13,7 @@ function check(name, cond, detail = '') {
 }
 
 console.log('============================================================');
-console.log('SMART MESS — WAVE 2 DEFENSE-IN-DEPTH HARDENING SUITE');
+console.log('Saffron — WAVE 2 DEFENSE-IN-DEPTH HARDENING SUITE');
 console.log('============================================================');
 
 const serverSrc = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');

@@ -233,7 +233,7 @@ async function sendMealReport(mealType, targetDate, customTime, customPhoneNumbe
   try {
     const count = await getAuthoritativeDemandCount(mealType, targetDate);
     const displayTime = customTime || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const smsMessage = `Sri Shakthi Smart Mess final ${mealType.toUpperCase()} report for ${targetDate}: ${count} student(s) confirmed. Cutoff closed at ${displayTime}.`;
+    const smsMessage = `Saffron final ${mealType.toUpperCase()} report for ${targetDate}: ${count} student(s) confirmed. Cutoff closed at ${displayTime}.`;
 
     console.log(`Notification Service: Generating SMS & Push report for ${mealType} on ${targetDate}...`);
     
@@ -358,9 +358,9 @@ async function dispatchCutoffSummaryAlerts(mealType, targetDate, closeTime = '')
   }
 
   const mealLabel = normalizedMeal.charAt(0).toUpperCase() + normalizedMeal.slice(1);
-  const title = `SMART MESS: ${mealLabel} Cutoff (${targetDate})`;
+  const title = `Saffron: ${mealLabel} Cutoff (${targetDate})`;
   const body = `${mealLabel} reservation cutoff${closeTime ? ` (${closeTime} IST)` : ''} closed. Confirmed headcount: ${count} student(s).`;
-  const htmlContent = `<p><strong>SMART MESS</strong> — <strong>${mealLabel}</strong> reservation cutoff${closeTime ? ` (${closeTime} IST)` : ''} has closed for <strong>${targetDate}</strong>.</p><p>Confirmed headcount: <strong>${count}</strong> student(s).</p>`;
+  const htmlContent = `<p><strong>Saffron</strong> — <strong>${mealLabel}</strong> reservation cutoff${closeTime ? ` (${closeTime} IST)` : ''} has closed for <strong>${targetDate}</strong>.</p><p>Confirmed headcount: <strong>${count}</strong> student(s).</p>`;
 
   let pushSent = 0;
   let emailSent = 0;
@@ -514,7 +514,7 @@ async function dispatchStudentMealReminders(mealType, targetDate, closeTime = ''
     messages.push({
       to: stu.pushToken,
       sound: 'default',
-      title: `SMART MESS · ${mealLabel} Reminder`,
+      title: `Saffron · ${mealLabel} Reminder`,
       body: `Reserve ${mealLabel} for ${targetDate} before ${closeTime || 'cutoff'} IST.`,
       data: { meal: normalizedMeal, targetDate, type: 'student_reminder' }
     });

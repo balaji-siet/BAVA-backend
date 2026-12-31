@@ -7,7 +7,7 @@ function getNormalizedConfig() {
   const provider = rawProvider === 'brevo' || rawProvider === 'resend' ? rawProvider : 'none';
   const apiKey = (process.env.EMAIL_API_KEY || '').trim();
   const from = (process.env.EMAIL_FROM || '').trim().toLowerCase();
-  const fromName = (process.env.EMAIL_FROM_NAME || 'SMART MESS').trim() || 'SMART MESS';
+  const fromName = (process.env.EMAIL_FROM_NAME || 'Saffron').trim() || 'Saffron';
   return { provider, apiKey, from, fromName };
 }
 
@@ -46,9 +46,9 @@ async function sendEmailOtp({ toEmail, otp, rollNumber }, fetchImpl = global.fet
   }
 
   const safeLabel = rollNumber ? String(rollNumber).trim() : 'your account';
-  const subject = 'SMART MESS Password Reset OTP';
-  const textContent = `Your SMART MESS password reset OTP for ${safeLabel} is ${cleanOtp}. It expires in 10 minutes.`;
-  const htmlContent = `<p>Your <strong>SMART MESS</strong> password reset OTP for <strong>${safeLabel.replace(/[&<>"']/g, '')}</strong> is:</p><h2 style="letter-spacing:4px;">${cleanOtp.replace(/[^0-9A-Za-z]/g, '')}</h2><p>This code expires in 10 minutes. If you did not request this, you can safely ignore this email.</p>`;
+  const subject = 'Saffron Password Reset OTP';
+  const textContent = `Your Saffron password reset OTP for ${safeLabel} is ${cleanOtp}. It expires in 10 minutes.`;
+  const htmlContent = `<p>Your <strong>Saffron</strong> password reset OTP for <strong>${safeLabel.replace(/[&<>"']/g, '')}</strong> is:</p><h2 style="letter-spacing:4px;">${cleanOtp.replace(/[^0-9A-Za-z]/g, '')}</h2><p>This code expires in 10 minutes. If you did not request this, you can safely ignore this email.</p>`;
 
   return sendTransactionalEmail({ toEmail: recipient, subject, textContent, htmlContent }, fetchImpl, timeoutMs);
 }

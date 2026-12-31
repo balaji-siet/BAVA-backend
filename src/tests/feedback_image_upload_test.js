@@ -6,7 +6,7 @@ const http = require('http');
 const jwt = require('jsonwebtoken');
 
 console.log('============================================================');
-console.log('SMART MESS — LOCAL MOCKED FEEDBACK & IMAGE UPLOAD TEST SUITE');
+console.log('Saffron — LOCAL MOCKED FEEDBACK & IMAGE UPLOAD TEST SUITE');
 console.log('============================================================');
 
 // Safety: prevent any production DB connection

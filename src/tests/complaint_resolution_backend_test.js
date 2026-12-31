@@ -1,5 +1,5 @@
 /**
- * SMART MESS - Complaint Resolution System Backend Regression Suite
+ * Saffron - Complaint Resolution System Backend Regression Suite
  * 
  * Tests:
  * 1. Student submits valid feedback -> status initialized to PENDING
@@ -69,7 +69,7 @@ function mockResponse() {
 
 async function runComplaintResolutionTests() {
   console.log('============================================================');
-  console.log('SMART MESS — COMPLAINT RESOLUTION BACKEND REGRESSION SUITE');
+  console.log('Saffron — COMPLAINT RESOLUTION BACKEND REGRESSION SUITE');
   console.log('============================================================\n');
 
   try {

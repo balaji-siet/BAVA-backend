@@ -42,13 +42,13 @@ router.get('/', (req, res) => {
   if (isConnected) {
     res.status(200).json({
       status: 'healthy',
-      server: 'SMART MESS Backend',
+      server: 'Saffron Backend',
       database: 'connected'
     });
   } else {
     res.status(200).json({
       status: 'healthy',
-      server: 'SMART MESS Backend',
+      server: 'Saffron Backend',
       database: 'disconnected',
       reason: errorReason || 'MongoDB Atlas connection in progress or unreachable'
     });
@@ -62,13 +62,13 @@ router.get('/health', (req, res) => {
   if (isConnected) {
     res.status(200).json({
       status: 'healthy',
-      server: 'SMART MESS Backend',
+      server: 'Saffron Backend',
       database: 'connected'
     });
   } else {
     res.status(200).json({
       status: 'healthy',
-      server: 'SMART MESS Backend',
+      server: 'Saffron Backend',
       database: 'disconnected',
       reason: errorReason || 'MongoDB Atlas connection in progress or unreachable'
     });
@@ -427,7 +427,7 @@ router.post('/debug/trigger-notification', (req, res, next) => {
 
     const dateFormatted = formatDateDisplay(targetDate);
     const mealTitle = targetMeal.charAt(0).toUpperCase() + targetMeal.slice(1);
-    const messageBody = `SMART MESS\nReservation Closed\n\nMeal:\n${mealTitle}\n\nDate:\n${dateFormatted}\n\nReservation Closed:\n${targetTime}\n\nTotal Students Reserved:\n${count}\n\nPlease prepare food for approximately ${count} students.\n\nSMART MESS System`;
+    const messageBody = `Saffron\nReservation Closed\n\nMeal:\n${mealTitle}\n\nDate:\n${dateFormatted}\n\nReservation Closed:\n${targetTime}\n\nTotal Students Reserved:\n${count}\n\nPlease prepare food for approximately ${count} students.\n\nSaffron System`;
 
     // 3. Dispatch SMS through configured provider
     const smsResult = await dispatchSMS({
@@ -441,7 +441,7 @@ router.post('/debug/trigger-notification', (req, res, next) => {
       }
     });
 
-    const smsLog = `Sri Shakthi Smart Mess final ${targetMeal.toUpperCase()} report for ${targetDate}: ${count} student(s) confirmed. Cutoff closed at ${targetTime}. Provider: ${smsResult.provider}, Accepted: ${smsResult.accepted}.`;
+    const smsLog = `Saffron final ${targetMeal.toUpperCase()} report for ${targetDate}: ${count} student(s) confirmed. Cutoff closed at ${targetTime}. Provider: ${smsResult.provider}, Accepted: ${smsResult.accepted}.`;
     console.log(`[SMS DISPATCH] ${smsLog}`);
 
     if (!smsResult.accepted) {

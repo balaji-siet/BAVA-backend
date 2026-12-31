@@ -21,7 +21,7 @@ async function test(name, fn) {
 
 (async () => {
   console.log('============================================================');
-  console.log('SMART MESS — EMAIL OTP HTTPS SERVICE UNIT TEST SUITE');
+  console.log('Saffron — EMAIL OTP HTTPS SERVICE UNIT TEST SUITE');
   console.log('============================================================');
 
   const saved = {
@@ -48,7 +48,7 @@ async function test(name, fn) {
     process.env.EMAIL_API_PROVIDER = 'brevo';
     process.env.EMAIL_API_KEY = 'dummy-brevo-key';
     process.env.EMAIL_FROM = ' NoReply@SmartMess.Test ';
-    process.env.EMAIL_FROM_NAME = 'SMART MESS';
+    process.env.EMAIL_FROM_NAME = 'Saffron';
 
     await test('2.1 Brevo sends normalized HTTPS payload with api-key header', async () => {
       assert.strictEqual(isEmailOtpConfigured(), true);

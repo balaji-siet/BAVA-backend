@@ -77,7 +77,7 @@ async function runTests() {
 
     const messages = Array.from({ length: 105 }, (_, i) => ({
       to: `ExponentPushToken[token-${i}]`,
-      title: 'SMART MESS',
+      title: 'Saffron',
       body: 'Cutoff reminder',
     }));
 

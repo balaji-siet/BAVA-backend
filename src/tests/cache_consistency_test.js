@@ -23,7 +23,7 @@ function test(name, fn) {
 
 (async () => {
   console.log('============================================================');
-  console.log('SMART MESS — CACHE CONSISTENCY & ANTI-STALE HEADER TEST');
+  console.log('Saffron — CACHE CONSISTENCY & ANTI-STALE HEADER TEST');
   console.log('============================================================');
 
   await test('1.1 invalidateSettingsCache clears all related prefixes synchronously', () => {

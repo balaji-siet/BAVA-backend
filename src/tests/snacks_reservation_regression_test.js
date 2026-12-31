@@ -1,5 +1,5 @@
 /**
- * SMART MESS - Snacks Reservation End-to-End Regression Test Suite
+ * Saffron - Snacks Reservation End-to-End Regression Test Suite
  * 
  * Tests:
  * 1. Database Schema & Backward Compatibility: legacy docs without `snacks` evaluate to false
@@ -63,7 +63,7 @@ function mockResponse() {
 
 async function runTests() {
   console.log('============================================================');
-  console.log('SMART MESS — SNACKS RESERVATION REGRESSION SUITE');
+  console.log('Saffron — SNACKS RESERVATION REGRESSION SUITE');
   console.log('============================================================\n');
 
   mongoServer = await MongoMemoryServer.create();

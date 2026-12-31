@@ -23,7 +23,7 @@ async function test(name, fn) {
 
 (async () => {
   console.log('============================================================');
-  console.log('SMART MESS — CUTOFF SUMMARY & EMAIL OTP SECURITY TEST SUITE');
+  console.log('Saffron — CUTOFF SUMMARY & EMAIL OTP SECURITY TEST SUITE');
   console.log('============================================================');
 
   const origCount = Reservation.countDocuments;
